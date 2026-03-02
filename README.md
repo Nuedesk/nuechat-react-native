@@ -19,13 +19,13 @@ Nuedesk Live Chat SDK for React Native applications. This SDK allows you to inte
 Install the SDK using npm:
 
 ```sh
-npm install @nuedesk/nuechat-react-native
+npm install @nuedesk/nuechat-react-native react-native-webview
 ```
 
 Or using yarn:
 
 ```sh
-yarn add @nuedesk/nuechat-react-native
+yarn add @nuedesk/nuechat-react-native react-native-webview
 ```
 
 ---

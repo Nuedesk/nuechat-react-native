@@ -1,5 +1,5 @@
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { Link, useLinkProps } from '@react-navigation/native';
+import { useLinkProps } from '@react-navigation/native';
 
 interface Setting {
   name: string;
@@ -19,7 +19,7 @@ export default function HomeScreen() {
     { name: 'Chat with us', path: 'Support' },
   ];
 
-  const pressableProps = ({ screen, params, action, href }: PressableProps) => {
+  const PressableProps = ({ screen, params, action, href }: PressableProps) => {
     const props = useLinkProps({
       screen,
       params,
@@ -33,7 +33,7 @@ export default function HomeScreen() {
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
       {settings.map((setting: Setting) => (
         <TouchableOpacity
-          {...pressableProps({
+          {...PressableProps({
             screen: setting.path,
             params: {},
           })}

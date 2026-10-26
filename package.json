@@ -15,6 +15,9 @@
     },
     "./package.json": "./package.json"
   },
+  "expo": {
+    "plugin": "./plugin/app.plugin.js"
+  },
   "files": [
     "src",
     "lib",
@@ -200,5 +203,9 @@
       "release-it"
     ],
     "version": "0.57.0"
+  },
+  "dependencies": {
+    "@notifee/react-native": "^9.1.8",
+    "socket.io-client": "^4.8.4"
   }
 }

@@ -14,6 +14,10 @@ buildscript {
     return NuechatSdk[prop]
   }
 
+  ext.safeExtGet = { prop, fallback ->
+    rootProject.hasProperty(prop) ? rootProject.ext.get(prop) : fallback
+  }
+
   repositories {
     google()
     mavenCentral()
@@ -64,4 +68,14 @@ android {
 
 dependencies {
   implementation "com.facebook.react:react-android"
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url "$projectDir/../node_modules/@notifee/react-native/android/libs"
+        }
+    }
 }

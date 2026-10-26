@@ -11,6 +11,10 @@ export interface SDKConfig {
     android?: string;
   };
   user?: UserData;
+  onConversationEvent?: (event: {
+    type: 'message.sent' | 'conversation.updated';
+    data: any;
+  }) => void;
 }
 
 export interface UserData {
@@ -18,4 +22,6 @@ export interface UserData {
   email: string;
   firstName?: string;
   lastName?: string;
+  phoneCode?: string;
+  phone?: string;
 }

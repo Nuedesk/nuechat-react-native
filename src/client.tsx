@@ -1,5 +1,7 @@
 import type { JSX } from 'react';
 import { WebWidgetView } from './components/WebWidgetView';
+import notificationService from './services/notification.service';
+import conversationSocketService from './services/conversation.socket.service';
 import type { SDKConfig, UserData } from './types';
 
 /**
@@ -10,6 +12,9 @@ class NueChatSDK {
   private apiKey?: string;
 
   private url: string = 'https://chat-widget.nuedesk.com/sdk/v1';
+  private socketUrl: string = 'https://api.nuedesk.com';
+  private onConversationEvent?: SDKConfig['onConversationEvent'];
+  private activeConversationId?: string;
 
   public isInitialized: boolean = false;
 
@@ -25,7 +30,9 @@ class NueChatSDK {
     }
     this.apiKey = config.apiKey;
     this.url = config.url || this.url;
+    this.onConversationEvent = config.onConversationEvent;
     this.isInitialized = true;
+    void notificationService.initialize().catch(() => undefined);
   };
 
   /**
@@ -76,7 +83,57 @@ class NueChatSDK {
     if (!this.isInitialized) {
       throw new Error('SDK is not initialized. Call initialize() first.');
     }
-    return <WebWidgetView url={this.url} apiKey={this.getApiKey()} />;
+    return (
+      <WebWidgetView
+        url={this.url}
+        apiKey={this.getApiKey()}
+        onMessageReceived={this.handleWidgetMessage}
+      />
+    );
+  };
+
+  private handleWidgetMessage = (event: any): void => {
+    if (event?.type === 'ACTIVE_CONVERSATION_CHANGED') {
+      const nextConversationId = event.conversationId
+        ? String(event.conversationId)
+        : undefined;
+
+      // Keep the latest conversation locally and avoid reconnecting when the
+      // WebView sends the same conversation ID more than once.
+      if (nextConversationId === this.activeConversationId) {
+        return;
+      }
+      this.activeConversationId = nextConversationId;
+
+      if (this.socketUrl && nextConversationId) {
+        conversationSocketService.connect(this.socketUrl, nextConversationId, {
+          onMessageSent: (data) => {
+            void notificationService.display({
+              title: 'New support message',
+              body: data.message?.content ?? 'You have a new message.',
+              data: { conversationId: String(data.conversation?.id ?? '') },
+            });
+            this.onConversationEvent?.({ type: 'message.sent', data });
+          },
+          onConversationUpdated: (data) =>
+            this.onConversationEvent?.({
+              type: 'conversation.updated',
+              data,
+            }),
+        });
+      } else if (!nextConversationId) {
+        conversationSocketService.disconnect();
+      }
+      return;
+    }
+
+    if (event?.type !== 'SUPPORT_MESSAGE_RECEIVED' || !event.message) {
+      return;
+    }
+  };
+
+  registerBackgroundEventHandler = () => {
+    void notificationService.registerBackgroundHandler();
   };
 }
 

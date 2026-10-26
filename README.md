@@ -107,6 +107,43 @@ const styles = StyleSheet.create({
 
 ## Configuration
 
+### Notifications
+
+The SDK exposes a notification service for displaying chat notifications on the device. The host app must also configure APNs/FCM if notifications need to arrive while the app is not running.
+
+```tsx
+import { NueChatSDK } from '@nuedesk/nuechat-react-native';
+
+// Notification permission and setup happen automatically. NueChatSDK.Page
+// displays notifications when an agent message is received.
+NueChatSDK.initialize({
+  apiKey: 'YOUR_API_KEY',
+  onConversationEvent: ({ type, data }) => {
+    // Native SDK-level socket events.
+    console.log(type, data);
+  },
+});
+```
+
+Notification defaults include high Android importance, the default system sound, vibration, notification lights, a private lock-screen preview, and badges. These can be customized when initializing the service:
+
+```tsx
+await notificationService.initialize({
+  icon: 'ic_notification', // Android drawable/mipmap resource name
+  importance: 'default',
+  sound: 'message-tone', // bundled Android sound name, without extension
+  vibration: true,
+  vibrationPattern: [300, 500],
+  lights: true,
+  lightColor: '#2196F3',
+  badge: true,
+});
+```
+
+Android channel settings are controlled by the OS after the channel is created, so users may change them in system settings. Add the icon to the host app's Android `res/drawable` or `res/mipmap` resources and pass its resource name without an extension. A per-notification icon can also be supplied through `notification.android.smallIcon`. Add custom sound files to the host app's Android `res/raw` and iOS bundle as appropriate.
+
+`initialize()` requests permission and creates the Android notification channel. Call it from an effect or other user-driven flow in the host app. The SDK displays a notification automatically when a support agent sends a message while the widget is mounted. Receiving notifications when the widget is not mounted still requires the host app's APNs/FCM setup.
+
 ### SDK Initialization
 
 The `initialize` method is used to configure the SDK globally.

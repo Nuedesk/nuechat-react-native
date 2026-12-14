@@ -21,11 +21,13 @@ function RootStack() {
 
 export default function App() {
   NueChatSDK.initialize({
-    apiKey: '1234',
+    appKey: '1234',
   });
   return (
     <NavigationContainer>
       <RootStack />
+      {/* Shows the chat whenever NueChatSDK.openChat() is called. */}
+      <NueChatSDK.Host />
     </NavigationContainer>
   );
 }

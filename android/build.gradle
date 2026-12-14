@@ -68,14 +68,5 @@ android {
 
 dependencies {
   implementation "com.facebook.react:react-android"
-}
-
-allprojects {
-    repositories {
-        google()
-        mavenCentral()
-        maven {
-            url "$projectDir/../node_modules/@notifee/react-native/android/libs"
-        }
-    }
+  implementation "androidx.core:core:1.13.1"
 }

@@ -1,23 +1,28 @@
-import type {
-  AndroidImportance,
-  AndroidVisibility,
-  Notification,
-  NotificationSettings,
-} from '@notifee/react-native';
+import NativeNotifications from '../NativeNueChatNotifications';
+import { toPlainText } from '../utils/text';
 
-const getNotifee = () => require('@notifee/react-native').default;
-const AndroidImportanceValues = {
-  DEFAULT: 3,
-  HIGH: 4,
-  LOW: 2,
-  MIN: 1,
-  NONE: 0,
-};
-const AndroidVisibilityValues = { PRIVATE: 0, PUBLIC: 1, SECRET: -1 };
-
-export interface PushNotification extends Omit<Notification, 'title' | 'body'> {
+export interface PushNotification {
+  /** Reusing an id replaces the notification shown with that id. */
+  id?: string;
   title: string;
   body: string;
+  /** Extra values attached to the notification. Non-string values are stringified. */
+  data?: Record<string, unknown>;
+  android?: {
+    /** Channel to post to. Defaults to the SDK's channel. */
+    channelId?: string;
+    /** Drawable/mipmap resource name, without the extension. */
+    smallIcon?: string;
+  };
+  ios?: {
+    /** Bundled sound file name, or `default`. */
+    sound?: string;
+  };
+}
+
+export interface NotificationSettings {
+  /** 1 when notifications are allowed, 0 when they aren't. */
+  authorizationStatus: 0 | 1;
 }
 
 export interface NotificationServiceOptions {
@@ -35,34 +40,49 @@ export interface NotificationServiceOptions {
   visibility?: 'private' | 'public' | 'secret';
 }
 
-const importanceValues: Record<
-  NonNullable<NotificationServiceOptions['importance']>,
-  AndroidImportance
-> = {
-  default: AndroidImportanceValues.DEFAULT as AndroidImportance,
-  high: AndroidImportanceValues.HIGH as AndroidImportance,
-  low: AndroidImportanceValues.LOW as AndroidImportance,
-  min: AndroidImportanceValues.MIN as AndroidImportance,
-  none: AndroidImportanceValues.NONE as AndroidImportance,
-};
+// Same values as Android's NotificationManager.IMPORTANCE_* constants.
+const importanceValues = { none: 0, min: 1, low: 2, default: 3, high: 4 };
+// Same values as Android's Notification.VISIBILITY_* constants.
+const visibilityValues = { private: 0, public: 1, secret: -1 };
 
-const visibilityValues: Record<
-  NonNullable<NotificationServiceOptions['visibility']>,
-  AndroidVisibility
-> = {
-  private: AndroidVisibilityValues.PRIVATE as AndroidVisibility,
-  public: AndroidVisibilityValues.PUBLIC as AndroidVisibility,
-  secret: AndroidVisibilityValues.SECRET as AndroidVisibility,
-};
+const DENIED: NotificationSettings = { authorizationStatus: 0 };
+
+let idCounter = 0;
+const generateId = () => `nuechat-${Date.now()}-${idCounter++}`;
+
+const stringifyData = (data?: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(data ?? {})
+      .filter(([, value]) => value !== undefined && value !== null)
+      .map(([key, value]) => [
+        key,
+        typeof value === 'string' ? value : JSON.stringify(value),
+      ])
+  );
 
 /** Manages notification permissions and device notifications for the host app. */
 class NotificationService {
   private readonly defaultChannelId = 'nuechat-messages';
   private defaultIcon?: string;
   private initialized = false;
+  private warnedUnavailable = false;
+
+  /** False when the native module isn't in the app binary (e.g. Expo Go). */
+  isAvailable(): boolean {
+    if (NativeNotifications) return true;
+    if (!this.warnedUnavailable) {
+      this.warnedUnavailable = true;
+      console.warn(
+        '[NueChatSDK] Native notifications are unavailable in this build (for example in Expo Go), so chat notifications are disabled. Rebuild the app (a development build) to enable them.'
+      );
+    }
+    return false;
+  }
 
   async requestPermission(): Promise<NotificationSettings> {
-    return getNotifee().requestPermission();
+    if (!this.isAvailable()) return DENIED;
+    const granted = await NativeNotifications!.requestPermission();
+    return { authorizationStatus: granted ? 1 : 0 };
   }
 
   async initialize(
@@ -75,18 +95,20 @@ class NotificationService {
       return settings;
     }
 
-    await getNotifee().createChannel({
-      id: options.channelId ?? this.defaultChannelId,
-      name: options.channelName ?? 'NueChat messages',
-      importance: importanceValues[options.importance ?? 'high'],
-      sound: options.sound ?? 'default',
-      vibration: options.vibration ?? true,
-      vibrationPattern: options.vibrationPattern ?? [300, 500],
-      lights: options.lights ?? true,
-      lightColor: options.lightColor ?? '#2196F3',
-      badge: options.badge ?? true,
-      visibility: visibilityValues[options.visibility ?? 'private'],
-    });
+    await NativeNotifications!.createChannel(
+      JSON.stringify({
+        id: options.channelId ?? this.defaultChannelId,
+        name: options.channelName ?? 'NueChat messages',
+        importance: importanceValues[options.importance ?? 'high'],
+        sound: options.sound ?? 'default',
+        vibration: options.vibration ?? true,
+        vibrationPattern: options.vibrationPattern ?? [300, 500],
+        lights: options.lights ?? true,
+        lightColor: options.lightColor ?? '#2196F3',
+        badge: options.badge ?? true,
+        visibility: visibilityValues[options.visibility ?? 'private'],
+      })
+    );
     this.initialized = true;
     return settings;
   }
@@ -95,40 +117,39 @@ class NotificationService {
     notification: PushNotification,
     options: Pick<NotificationServiceOptions, 'channelId'> = {}
   ): Promise<string> {
+    const id = notification.id ?? generateId();
+    if (!this.isAvailable()) return id;
     if (!this.initialized) {
       await this.initialize(options);
     }
 
-    return getNotifee().displayNotification({
-      ...notification,
-      android: {
-        channelId: options.channelId ?? this.defaultChannelId,
-        ...(this.defaultIcon ? { smallIcon: this.defaultIcon } : {}),
-        pressAction: { id: 'default' },
-        ...notification.android,
-      },
-      ios: {
-        sound: 'default',
-        ...notification.ios,
-      },
-    });
-  }
-
-  cancel(notificationId: string): Promise<void> {
-    return getNotifee().cancelNotification(notificationId);
-  }
-
-  registerBackgroundHandler(): void {
-    getNotifee().onBackgroundEvent(
-      async ({ type, detail }: { type: any; detail: any }) => {
-        // Optional: Handle user interaction like a notification press or quick reply action
-        console.log('Background event received: ', type, detail);
-
-        // The handler expects a resolved Promise when finished
-        return Promise.resolve();
-      }
+    return NativeNotifications!.display(
+      JSON.stringify({
+        id,
+        // Chat messages are rich text: show them as plain text.
+        title: toPlainText(notification.title),
+        body: toPlainText(notification.body),
+        data: stringifyData(notification.data),
+        channelId:
+          notification.android?.channelId ??
+          options.channelId ??
+          this.defaultChannelId,
+        smallIcon: notification.android?.smallIcon ?? this.defaultIcon,
+        sound: notification.ios?.sound ?? 'default',
+      })
     );
   }
+
+  async cancel(notificationId: string): Promise<void> {
+    if (!this.isAvailable()) return;
+    await NativeNotifications!.cancel(notificationId);
+  }
+
+  /**
+   * @deprecated Not needed: tapping a notification opens the app. Kept so
+   * existing calls keep working.
+   */
+  registerBackgroundHandler(): void {}
 }
 
 export const notificationService = new NotificationService();

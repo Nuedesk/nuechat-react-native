@@ -1,5 +1,6 @@
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useLinkProps } from '@react-navigation/native';
+import { NueChatSDK } from 'react-native-nuechat-sdk';
 
 interface Setting {
   name: string;
@@ -52,6 +53,12 @@ export default function HomeScreen() {
           </Text>
         </TouchableOpacity>
       ))}
+      <TouchableOpacity
+        onPress={() => NueChatSDK.openChat()}
+        style={styles.button}
+      >
+        <Text style={styles.buttonText}>Chat with us (modal)</Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -67,5 +74,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     width: 250,
     height: 'auto',
+  },
+  buttonText: {
+    color: 'white',
+    fontWeight: 'bold',
+    fontSize: 18,
+    textAlign: 'center',
   },
 });

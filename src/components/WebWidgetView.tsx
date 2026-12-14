@@ -1,32 +1,110 @@
 import { WebView } from 'react-native-webview';
-import type { UserData } from '../types';
+import type { PushRegistration, UserData } from '../types';
 import {
+  AppState,
   View,
   BackHandler,
   StyleSheet,
   StatusBar,
-  Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { createSkeleton } from '../utils/loaders';
 import notificationService from '../services/notification.service';
-import { useEffect, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
+import { DisableZoomScript } from '../utils/scripts';
+import { openExternalLink, shouldLoadInWidget } from '../utils/links';
 
 interface WebWidgetViewProps {
-  apiKey: string;
+  appKey: string;
   user?: UserData;
+  /** The device push token from `setPushToken()`; registered by the chat. */
+  push?: PushRegistration;
   url?: string;
   onMessageReceived?: (message: any) => void;
+  /** Opens links clicked inside the widget; defaults to the system handler. */
+  onLinkPress?: (url: string) => void;
+  /** Whether the chat is on screen. A hidden, preloaded chat leaves the status bar alone. Defaults to true. */
+  active?: boolean;
+  /** Register the Android back handler. Turned off when a parent handles back itself. Defaults to true. */
+  handleBackPress?: boolean;
 }
 
-export const WebWidgetView = ({
-  apiKey,
-  url,
-  user,
-  onMessageReceived,
-}: WebWidgetViewProps) => {
+export interface WebWidgetViewHandle {
+  /**
+   * Runs the widget's own back navigation. Returns false when the widget is
+   * already on its home screen, so the caller should leave the chat instead.
+   */
+  goBack: () => boolean;
+}
+
+export const WebWidgetView = forwardRef<
+  WebWidgetViewHandle,
+  WebWidgetViewProps
+>(function WebWidgetView(
+  {
+    appKey,
+    url,
+    user,
+    push,
+    onMessageReceived,
+    onLinkPress,
+    active = true,
+    handleBackPress = true,
+  },
+  ref
+) {
+  const widgetUrl = `${url}/${appKey}`;
+
   const [isChatWindowReady, setIsChatWindowReady] = useState(false);
   const [activePage, setActivePage] = useState('home');
   const webViewRef = useRef<WebView>(null);
+
+  // The chat reads `__NUECHAT_USER__` and `__NUECHAT_PUSH__` when it starts, so
+  // values set before the page loads are there from the first render. Later
+  // changes are pushed into the running page.
+  const userScript = `window.__NUECHAT_USER__ = ${JSON.stringify(user ?? null)};
+    window.onUserUpdate && window.onUserUpdate(window.__NUECHAT_USER__);
+    true;`;
+  const pushScript = push
+    ? `window.__NUECHAT_PUSH__ = ${JSON.stringify(push)};
+    window.onPushTokenUpdate && window.onPushTokenUpdate(window.__NUECHAT_PUSH__);
+    true;`
+    : '';
+  const initialScript = useRef(`${userScript}\n${pushScript}`).current;
+
+  useEffect(() => {
+    if (user) webViewRef.current?.injectJavaScript(userScript);
+  }, [user, userScript]);
+
+  useEffect(() => {
+    if (pushScript) webViewRef.current?.injectJavaScript(pushScript);
+  }, [pushScript]);
+
+  // The conversation the chat is showing, to skip notifying about it.
+  const currentConversationId = useRef<string | undefined>(undefined);
+
+  const shouldNotify = (conversationId?: string): boolean => {
+    // The user is reading this conversation.
+    if (
+      active &&
+      AppState.currentState === 'active' &&
+      activePage === 'chat' &&
+      conversationId &&
+      conversationId === currentConversationId.current
+    ) {
+      return false;
+    }
+    // In the background, a push notification covers it.
+    if (AppState.currentState !== 'active' && push?.token) return false;
+    return true;
+  };
 
   const handleLoadEnd = () => {
     setTimeout(() => {
@@ -34,21 +112,34 @@ export const WebWidgetView = ({
     }, 500);
   };
 
-  const generateNotificationId = () => {
-    Math.random().toString(36).slice(2, 12);
-  };
-
   const onMessage = (event: any) => {
     try {
       const data = JSON.parse(event.nativeEvent.data);
+      if (data.type === 'WEBVIEW_LOADED') {
+        // Covers a user or token set while the page was still loading.
+        if (user) webViewRef.current?.injectJavaScript(userScript);
+        if (pushScript) webViewRef.current?.injectJavaScript(pushScript);
+      }
+      if (data.type === 'ACTIVE_CONVERSATION_CHANGED') {
+        currentConversationId.current = data.conversationId
+          ? String(data.conversationId)
+          : undefined;
+      }
       if (data.type === 'NAVIGATION') {
         setActivePage(data.data.page);
       }
       if (data.type === 'NOTIFICATION') {
         const notification = data.notification ?? data.data;
-        if (notification?.title && notification?.body) {
+        const conversationId = notification?.data?.conversationId
+          ? String(notification.data.conversationId)
+          : undefined;
+        if (
+          notification?.title &&
+          notification?.body &&
+          shouldNotify(conversationId)
+        ) {
           void notificationService.display({
-            id: notification.id ?? generateNotificationId(),
+            id: notification.id,
             title: notification.title,
             body: notification.body,
             data: notification.data,
@@ -86,70 +177,88 @@ export const WebWidgetView = ({
     `;
   };
 
-  useEffect(() => {
-    const backAction = () => {
-      if (activePage == 'home') {
-        // If we're on the home page, allow the back button to perform its default action
-        return false;
-      }
-      const script = `
+  const backAction = useCallback(() => {
+    if (activePage == 'home') {
+      // If we're on the home page, allow the back button to perform its default action
+      return false;
+    }
+    const script = `
         window.onBackAction && window.onBackAction();
       `;
-      webViewRef.current?.injectJavaScript(script);
-      return true;
-    };
+    webViewRef.current?.injectJavaScript(script);
+    return true;
+  }, [activePage]);
+
+  useImperativeHandle(ref, () => ({ goBack: backAction }), [backAction]);
+
+  useEffect(() => {
+    if (!handleBackPress) return undefined;
     const backHandler = BackHandler.addEventListener(
       'hardwareBackPress',
       backAction
     );
     return () => backHandler.remove();
-  }, [activePage]);
-
-  useEffect(() => {
-    if (user && webViewRef.current) {
-      const script = `
-        window.onUserUpdate && window.onUserUpdate(${JSON.stringify(user)});
-      `;
-      webViewRef.current?.injectJavaScript(script);
-    }
-  }, [user]);
+  }, [backAction, handleBackPress]);
 
   return (
-    <View style={styles.container}>
-      <StatusBar barStyle="dark-content" hidden={false} translucent={true} />
-      <WebView
-        ref={webViewRef}
-        source={{ uri: `${url}/${apiKey}` }}
-        style={styles.webView}
-        onMessage={onMessage}
-        onLoadEnd={handleLoadEnd}
-        allowsInlineMediaPlayback
-        javaScriptEnabled={true}
-        allowFileAccess={true}
-        originWhitelist={['*']}
-      />
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.container}>
+        {active && <StatusBar barStyle="dark-content" hidden={false} />}
+        <WebView
+          ref={webViewRef}
+          // The WebView's HTTP cache keeps repeat loads fast.
+          source={{ uri: widgetUrl }}
+          style={styles.webView}
+          onMessage={onMessage}
+          onLoadEnd={handleLoadEnd}
+          // Keep the widget in place: links clicked in articles/messages open
+          // outside the WebView instead of replacing the chat with no way back.
+          onShouldStartLoadWithRequest={(request) => {
+            if (shouldLoadInWidget(request, widgetUrl)) return true;
+            openExternalLink(request.url, onLinkPress);
+            return false;
+          }}
+          // `target="_blank"` links arrive here instead of the handler above.
+          onOpenWindow={(event) =>
+            openExternalLink(event.nativeEvent.targetUrl, onLinkPress)
+          }
+          allowsInlineMediaPlayback
+          javaScriptEnabled={true}
+          injectedJavaScriptBeforeContentLoaded={`${initialScript}\n${DisableZoomScript}`}
+          injectedJavaScript={DisableZoomScript}
+          setBuiltInZoomControls={false}
+          setDisplayZoomControls={false}
+          scalesPageToFit={false}
+          textZoom={100}
+          allowFileAccess={true}
+          originWhitelist={['*']}
+          webviewDebuggingEnabled={true}
+        />
 
-      {/* Skeleton Loader */}
-      {!isChatWindowReady && (
-        <View style={styles.loaderView}>
-          <WebView
-            source={{
-              html: SkeletonCard(),
-            }}
-            style={styles.loaderWebView}
-          />
-        </View>
-      )}
-    </View>
+        {/* Skeleton Loader */}
+        {!isChatWindowReady && (
+          <View style={styles.loaderView}>
+            <WebView
+              source={{
+                html: SkeletonCard(),
+              }}
+              style={styles.loaderWebView}
+            />
+          </View>
+        )}
+      </View>
+    </SafeAreaView>
   );
-};
+});
 
 const styles = StyleSheet.create({
-  container: {
-    width: '100%',
-    height: '100%',
+  safeArea: {
+    flex: 1,
     backgroundColor: 'white',
-    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
+  },
+  container: {
+    flex: 1,
+    backgroundColor: 'white',
   },
   webView: {
     flex: 1,

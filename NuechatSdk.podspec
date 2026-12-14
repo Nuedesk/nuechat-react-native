@@ -11,10 +11,12 @@ Pod::Spec.new do |s|
   s.authors      = package["author"]
 
   s.platforms    = { :ios => min_ios_version_supported }
-  s.source       = { :git => "https://github.com/nuedesk-org/react-native-nuechat-sdk/nuechat-sdk.git", :tag => "#{s.version}" }
+  s.source       = { :git => "https://github.com/Nuedesk/nuechat-react-native.git", :tag => "v#{s.version}" }
 
   s.source_files = "ios/**/*.{h,m,mm,swift,cpp}"
   s.private_header_files = "ios/**/*.h"
+
+  s.frameworks = "UserNotifications"
 
   install_modules_dependencies(s)
 end

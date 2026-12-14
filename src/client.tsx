@@ -1,37 +1,69 @@
-import type { JSX } from 'react';
+import { useSyncExternalStore, type ComponentProps, type JSX } from 'react';
+import { DeviceEventEmitter, Platform } from 'react-native';
 import { WebWidgetView } from './components/WebWidgetView';
+import {
+  ChatHost,
+  type ChatHostProps,
+  type ChatHostState,
+} from './components/ChatHost';
 import notificationService from './services/notification.service';
 import conversationSocketService from './services/conversation.socket.service';
-import type { SDKConfig, UserData } from './types';
+import type {
+  ChatIdentity,
+  SDKConfig,
+  SetPushTokenOptions,
+  UserData,
+} from './types';
+
+/** The widget, kept in step with `registerUser()` and `setPushToken()`. */
+const PageView = ({
+  subscribeToIdentity,
+  getIdentity,
+  ...props
+}: Omit<ComponentProps<typeof WebWidgetView>, 'user' | 'push' | 'ref'> & {
+  subscribeToIdentity: (listener: () => void) => () => void;
+  getIdentity: () => ChatIdentity;
+}) => {
+  const { user, push } = useSyncExternalStore(subscribeToIdentity, getIdentity);
+  return <WebWidgetView {...props} user={user} push={push} />;
+};
 
 /**
  * NueChatSDK is a client-side SDK for integrating the NueChat widget.
  * It provides methods to initialize the SDK and register the widget user/customer.
  */
 class NueChatSDK {
-  private apiKey?: string;
+  private appKey?: string;
 
-  private url: string = 'https://chat-widget.nuedesk.com/sdk/v1';
+  private url: string = 'https://chat-widget.nuedesk.com';
   private socketUrl: string = 'https://api.nuedesk.com';
   private onConversationEvent?: SDKConfig['onConversationEvent'];
+  private onClose?: SDKConfig['onClose'];
+  private onLinkPress?: SDKConfig['onLinkPress'];
   private activeConversationId?: string;
+  private chatListeners = new Set<() => void>();
+  private identityListeners = new Set<() => void>();
+  private identity: ChatIdentity = {};
+  private chatState: ChatHostState = { open: false, ready: false };
 
   public isInitialized: boolean = false;
-
-  protected user?: UserData;
 
   /**
    * Initializes the SDK with the provided configuration.
    * @param config - The SDK configuration object.
    */
   initialize = (config: SDKConfig): void => {
-    if (!config.apiKey) {
-      throw new Error('API key is required to initialize the SDK.');
+    if (!config.appKey) {
+      throw new Error('App key is required to initialize the SDK.');
     }
-    this.apiKey = config.apiKey;
-    this.url = config.url || this.url;
+    this.appKey = config.appKey;
+    this.url = `${config.url || this.url}/sdk/v1`;
     this.onConversationEvent = config.onConversationEvent;
+    this.onClose = config.onClose;
+    this.onLinkPress = config.onLinkPress;
+    if (config.user) this.registerUser(config.user);
     this.isInitialized = true;
+    this.updateChatState({ ready: true });
     void notificationService.initialize().catch(() => undefined);
   };
 
@@ -49,18 +81,30 @@ class NueChatSDK {
   }
 
   /**
-   * Retrieves the API key if the SDK is initialized.
-   * @returns The API key.
+   * Retrieves the app key if the SDK is initialized.
+   * @returns The app key.
    * @throws Will throw an error if the SDK is not initialized.
    *
    */
-  private getApiKey(): string {
+  private getAppKey(): string {
     if (!this.isInitialized) {
       throw new Error(
         'SDK is not initialized. Please call initialize() first.'
       );
     }
-    return this.apiKey!;
+    return this.appKey!;
+  }
+
+  /**
+   * Returns the URL of the widget.
+   * @returns The URL of the widget.
+   */
+  getWidgetUrl(): string {
+    this.validateUrl(this.url);
+    if (!this.isInitialized) {
+      throw new Error('SDK is not initialized. Call initialize() first.');
+    }
+    return `${this.url}/${this.getAppKey()}`;
   }
 
   /**
@@ -71,7 +115,44 @@ class NueChatSDK {
     if (!userData.id || !userData.email) {
       throw new Error('User ID and Email are required to register a user.');
     }
-    this.user = userData;
+    this.updateIdentity({ user: userData });
+  };
+
+  /**
+   * Lets support replies reach this device as push notifications, including
+   * when the app is in the background or closed. Pass the device token from
+   * your push library; pass `null` to stop (for example when the user signs out).
+   */
+  setPushToken = (
+    token: string | null,
+    options: SetPushTokenOptions = {}
+  ): void => {
+    const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+    const provider = options.provider ?? (platform === 'ios' ? 'apns' : 'fcm');
+    const current = this.identity.push;
+    if (
+      current &&
+      current.token === token &&
+      current.provider === provider &&
+      current.platform === platform
+    )
+      return;
+    this.updateIdentity({ push: { token, provider, platform } });
+  };
+
+  /** Whether a notification (by its data) is a chat message from NueChat. */
+  isChatNotification = (data?: Record<string, unknown> | null): boolean =>
+    data?.nuechat === '1' || data?.nuechat === 1 || data?.nuechat === true;
+
+  /**
+   * Opens the chat when the user taps a NueChat push notification. Call it
+   * from your push library's "notification opened" handler; it returns `false`
+   * (and does nothing) for other notifications. Needs `<NueChatSDK.Host />`.
+   */
+  handleNotificationOpen = (data?: Record<string, unknown> | null): boolean => {
+    if (!this.isChatNotification(data)) return false;
+    this.openChat();
+    return true;
   };
 
   /**
@@ -84,15 +165,131 @@ class NueChatSDK {
       throw new Error('SDK is not initialized. Call initialize() first.');
     }
     return (
-      <WebWidgetView
-        url={this.url}
-        apiKey={this.getApiKey()}
-        onMessageReceived={this.handleWidgetMessage}
+      <PageView
+        {...this.getWidgetProps()}
+        subscribeToIdentity={this.subscribeToIdentity}
+        getIdentity={this.getIdentity}
       />
     );
   };
 
+  /**
+   * Renders the chat as a full-screen layer that opens when `openChat()` is
+   * called. It preloads in the background, so opening is instant. Mount it once,
+   * last, at the root of the app so it covers everything.
+   */
+  Host = (props: ChatHostProps): JSX.Element => (
+    <ChatHost
+      {...props}
+      subscribe={this.subscribeToChat}
+      getState={this.getChatState}
+      close={this.closeChat}
+      getWidgetProps={this.getWidgetProps}
+      subscribeToIdentity={this.subscribeToIdentity}
+      getIdentity={this.getIdentity}
+    />
+  );
+
+  /**
+   * Opens the chat from anywhere in the app. Requires `<NueChatSDK.Host />` to
+   * be mounted.
+   */
+  openChat = (): void => {
+    this.getWidgetUrl(); // Same checks as Page: initialized and a valid URL.
+    if (this.chatListeners.size === 0) {
+      console.warn(
+        '[NueChatSDK] openChat() was called but <NueChatSDK.Host /> is not mounted.'
+      );
+    }
+    this.setChatOpen(true);
+  };
+
+  /** Closes the chat opened with `openChat()`. */
+  closeChat = (): void => {
+    this.setChatOpen(false);
+  };
+
+  /** Whether the chat opened with `openChat()` is currently showing. */
+  isChatOpen = (): boolean => this.chatState.open;
+
+  private setChatOpen(open: boolean): void {
+    this.updateChatState({ open });
+  }
+
+  private updateChatState(change: Partial<ChatHostState>): void {
+    const next = { ...this.chatState, ...change };
+    if (
+      next.open === this.chatState.open &&
+      next.ready === this.chatState.ready
+    )
+      return;
+    this.chatState = next;
+    this.chatListeners.forEach((listener) => listener());
+  }
+
+  private getChatState = (): ChatHostState => this.chatState;
+
+  private subscribeToChat = (listener: () => void) => {
+    this.chatListeners.add(listener);
+    return () => {
+      this.chatListeners.delete(listener);
+    };
+  };
+
+  private updateIdentity(change: Partial<ChatIdentity>): void {
+    this.identity = { ...this.identity, ...change };
+    // A chat that's already loaded (e.g. preloaded by the Host) picks it up too.
+    this.identityListeners.forEach((listener) => listener());
+  }
+
+  private getIdentity = (): ChatIdentity => this.identity;
+
+  private subscribeToIdentity = (listener: () => void) => {
+    this.identityListeners.add(listener);
+    return () => {
+      this.identityListeners.delete(listener);
+    };
+  };
+
+  private getWidgetProps = () => ({
+    url: this.url,
+    appKey: this.getAppKey(),
+    onMessageReceived: this.handleWidgetMessage,
+    onLinkPress: this.onLinkPress,
+  });
+
+  /**
+   * Leaves the chat and returns to the host app. A chat opened with
+   * `openChat()` just closes (hides) itself. Otherwise uses the host's `onClose` when
+   * provided; otherwise simulates a hardware back press on Android so the host's
+   * back handling (e.g. react-navigation) runs. iOS has no back event to simulate.
+   */
+  private requestClose = (): void => {
+    if (this.chatState.open) {
+      this.closeChat();
+      return;
+    }
+    if (this.onClose) {
+      this.onClose();
+      return;
+    }
+    if (Platform.OS === 'android') {
+      // BackHandler listens for this event; emitting it runs the same chain as
+      // the hardware back button, falling back to the system default.
+      DeviceEventEmitter.emit('hardwareBackPress');
+      return;
+    }
+    console.warn(
+      '[NueChatSDK] Close requested but no onClose handler was provided to initialize().'
+    );
+  };
+
   private handleWidgetMessage = (event: any): void => {
+    if (event?.type === 'CLOSE_WIDGET') {
+      this.requestClose();
+      return;
+    }
+
     if (event?.type === 'ACTIVE_CONVERSATION_CHANGED') {
       const nextConversationId = event.conversationId
         ? String(event.conversationId)
@@ -108,11 +305,6 @@ class NueChatSDK {
       if (this.socketUrl && nextConversationId) {
         conversationSocketService.connect(this.socketUrl, nextConversationId, {
           onMessageSent: (data) => {
-            void notificationService.display({
-              title: 'New support message',
-              body: data.message?.content ?? 'You have a new message.',
-              data: { conversationId: String(data.conversation?.id ?? '') },
-            });
             this.onConversationEvent?.({ type: 'message.sent', data });
           },
           onConversationUpdated: (data) =>

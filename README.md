@@ -16,17 +16,36 @@ Nuedesk Live Chat SDK for React Native applications. This SDK allows you to inte
 
 ## Installation
 
-Install the SDK using npm:
+Install the SDK together with its two required peer dependencies:
+
+**Expo**
 
 ```sh
-npm install @nuedesk/nuechat-react-native react-native-webview
+npx expo install @nuedesk/nuechat-react-native react-native-webview react-native-safe-area-context
+npx expo prebuild   # or build with EAS
 ```
 
-Or using yarn:
+**React Native CLI**
 
 ```sh
-yarn add @nuedesk/nuechat-react-native react-native-webview
+npm install @nuedesk/nuechat-react-native react-native-webview react-native-safe-area-context
+cd ios && pod install
 ```
+
+| Package | Why it's needed | Supported versions |
+|---|---|---|
+| `react-native-webview` | Renders the chat. | 13 or later |
+| `react-native-safe-area-context` | Keeps the chat clear of the notch, status bar and home indicator. | 4 or later |
+
+If your app already uses either package, keep your version: you don't need to install it again.
+
+The SDK includes native code, so rebuild your app after installing or updating it. Reloading JavaScript isn't enough.
+
+### Requirements
+
+- React Native's New Architecture (on by default since React Native 0.76).
+- The SDK includes native code, so it needs a native build. In Expo, use a development build: Expo Go isn't supported.
+- Android: notifications use the `POST_NOTIFICATIONS` permission, which the SDK adds to your app's manifest.
 
 ---
 
@@ -60,9 +79,10 @@ function RootStack() {
 }
 
 export default function App() {
-  // Initialize the SDK with your API key
+  // Initialize the SDK with your app key (App ID) and workspace URL
   NueChatSDK.initialize({
-    apiKey: 'YOUR_API_KEY',
+    appKey: 'YOUR_APP_KEY',
+    url: 'https://your-workspace.nuedesk.com',
   });
 
   return (
@@ -75,9 +95,50 @@ export default function App() {
 
 ---
 
-### 2. Render the Chat Page
+### 2. Show the chat
 
-You can use `NueChatSDK.Page` to render the chat widget in a specific screen, such as a `SupportScreen`.
+There are two ways to show the chat. Use one of them.
+
+#### Option A: open it from anywhere (recommended)
+
+Mount `<NueChatSDK.Host />` once, as the last child at the root of your app. Then call `NueChatSDK.openChat()` from anywhere.
+
+```tsx
+// App.tsx
+export default function App() {
+  NueChatSDK.initialize({
+    appKey: 'YOUR_APP_KEY',
+    url: 'https://your-workspace.nuedesk.com',
+  });
+
+  return (
+    <NavigationContainer>
+      <RootStack />
+      {/* Mount once, last */}
+      <NueChatSDK.Host />
+    </NavigationContainer>
+  );
+}
+```
+
+```tsx
+// Anywhere in your app
+import { Button } from 'react-native';
+import { NueChatSDK } from '@nuedesk/nuechat-react-native';
+
+<Button title="Chat with us" onPress={() => NueChatSDK.openChat()} />;
+```
+
+To close the chat from your own code, call `NueChatSDK.closeChat()`.
+
+`Host` accepts optional props:
+- `animationType`: `'slide'` (default), `'fade'` or `'none'`.
+- `preload`: set to `false` to load the chat on first open instead of at startup. Defaults to `true`.
+- `refreshInterval`: how often, in milliseconds, the chat refreshes while closed. Defaults to `1200000` (20 minutes). `0` turns it off.
+
+#### Option B: render it in your own screen
+
+Use `NueChatSDK.Page` to render the chat inside a screen you add to your navigator, such as a `SupportScreen`.
 
 ```tsx
 import React from 'react';
@@ -96,12 +157,52 @@ export default function SupportScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'cornflowerblue',
   },
 });
 ```
+
+With this option, provide `onClose` (see below) so the close button can leave your screen.
+
+---
+
+### 3. Identify the user
+
+When a customer signs in to your app, register them. The chat then starts conversations with their details, without asking for them.
+
+```tsx
+import { NueChatSDK } from '@nuedesk/nuechat-react-native';
+
+// After sign-in, once NueChatSDK.initialize() has run
+NueChatSDK.registerUser({
+  id: 'user-123',
+  email: 'user@example.com',
+  firstName: 'John',
+  lastName: 'Doe',
+  phoneCode: '+1',
+  phone: '5550100',
+});
+```
+
+If the user is already known when your app starts, you can pass it to `initialize()` instead:
+
+```tsx
+NueChatSDK.initialize({
+  appKey: 'YOUR_APP_KEY',
+  url: 'https://your-workspace.nuedesk.com',
+  user: { id: 'user-123', email: 'user@example.com' },
+});
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `id` | Yes | Your unique ID for the user. |
+| `email` | Yes | The user's email address. |
+| `firstName` | No | First name. |
+| `lastName` | No | Last name. |
+| `phoneCode` | No | Country calling code, such as `+1`. |
+| `phone` | No | Phone number, without the country code. |
+
+Without a registered user, the chat asks for these details if your widget settings require them.
 
 ---
 
@@ -109,29 +210,17 @@ const styles = StyleSheet.create({
 
 ### Notifications
 
-The SDK exposes a notification service for displaying chat notifications on the device. The host app must also configure APNs/FCM if notifications need to arrive while the app is not running.
+While your app is open, the SDK shows a device notification when support replies, even with the chat closed (with `NueChatSDK.Host` mounted). It asks for notification permission when `initialize()` runs. Nothing else is needed to get the defaults. For the background and when the app is closed, see [Push notifications](#push-notifications).
+
+To change how notifications look and sound, call `NueChatNotificationService.initialize()` yourself, after `NueChatSDK.initialize()`:
 
 ```tsx
-import { NueChatSDK } from '@nuedesk/nuechat-react-native';
+import { NueChatNotificationService } from '@nuedesk/nuechat-react-native';
 
-// Notification permission and setup happen automatically. NueChatSDK.Page
-// displays notifications when an agent message is received.
-NueChatSDK.initialize({
-  apiKey: 'YOUR_API_KEY',
-  onConversationEvent: ({ type, data }) => {
-    // Native SDK-level socket events.
-    console.log(type, data);
-  },
-});
-```
-
-Notification defaults include high Android importance, the default system sound, vibration, notification lights, a private lock-screen preview, and badges. These can be customized when initializing the service:
-
-```tsx
-await notificationService.initialize({
-  icon: 'ic_notification', // Android drawable/mipmap resource name
+await NueChatNotificationService.initialize({
+  icon: 'ic_notification', // Android drawable/mipmap resource name, without extension
   importance: 'default',
-  sound: 'message-tone', // bundled Android sound name, without extension
+  sound: 'message-tone', // Android res/raw sound name, without extension
   vibration: true,
   vibrationPattern: [300, 500],
   lights: true,
@@ -140,9 +229,57 @@ await notificationService.initialize({
 });
 ```
 
-Android channel settings are controlled by the OS after the channel is created, so users may change them in system settings. Add the icon to the host app's Android `res/drawable` or `res/mipmap` resources and pass its resource name without an extension. A per-notification icon can also be supplied through `notification.android.smallIcon`. Add custom sound files to the host app's Android `res/raw` and iOS bundle as appropriate.
+- **Android icon:** add it to your app's `res/drawable` or `res/mipmap` folder and pass its name. Without one, the app icon is used.
+- **Android sound:** add the file to `res/raw`. Android keeps a channel's settings once it's created, so to change them later, pass a new `channelId`.
+- **iOS sound:** add the file to your app bundle and pass its file name as `ios.sound` on a notification.
 
-`initialize()` requests permission and creates the Android notification channel. Call it from an effect or other user-driven flow in the host app. The SDK displays a notification automatically when a support agent sends a message while the widget is mounted. Receiving notifications when the widget is not mounted still requires the host app's APNs/FCM setup.
+### Push notifications
+
+Push notifications deliver support replies while your app is in the background or closed.
+
+**1. Add your push credentials** in your Nuedesk dashboard under **Settings → Mobile SDK → Edit**:
+
+- **iOS:** your bundle ID, an APNs auth key (`.p8`), its Key ID and your Team ID.
+- **Android:** your package name and a Firebase service account key (JSON).
+
+**2. Pass the device's push token to the SDK.** Use the push library your app already has.
+
+With `expo-notifications`:
+
+```tsx
+import * as Notifications from 'expo-notifications';
+import { NueChatSDK } from '@nuedesk/nuechat-react-native';
+
+const { data: token } = await Notifications.getDevicePushTokenAsync();
+NueChatSDK.setPushToken(token);
+
+// Open the chat when a chat notification is tapped
+Notifications.addNotificationResponseReceivedListener((response) => {
+  NueChatSDK.handleNotificationOpen(response.notification.request.content.data);
+});
+```
+
+With `@react-native-firebase/messaging`:
+
+```tsx
+import messaging from '@react-native-firebase/messaging';
+import { NueChatSDK } from '@nuedesk/nuechat-react-native';
+
+NueChatSDK.setPushToken(await messaging().getToken(), { provider: 'fcm' });
+messaging().onTokenRefresh((token) => NueChatSDK.setPushToken(token, { provider: 'fcm' }));
+
+// Open the chat when a chat notification is tapped
+messaging().onNotificationOpenedApp((message) => NueChatSDK.handleNotificationOpen(message.data));
+messaging()
+  .getInitialNotification()
+  .then((message) => NueChatSDK.handleNotificationOpen(message?.data));
+```
+
+`handleNotificationOpen()` opens the chat with `NueChatSDK.Host` and ignores other notifications.
+
+When the user signs out, call `NueChatSDK.setPushToken(null)`.
+
+While your app is open, the SDK shows chat notifications itself. If your app displays notifications in the foreground, skip chat ones with `NueChatSDK.isChatNotification(data)`.
 
 ### SDK Initialization
 
@@ -151,32 +288,42 @@ The `initialize` method is used to configure the SDK globally.
 #### Example:
 ```tsx
 NueChatSDK.initialize({
-  apiKey: 'YOUR_API_KEY',
+  appKey: 'YOUR_APP_KEY',
+  url: 'https://your-workspace.nuedesk.com',
 });
 ```
 
 #### Parameters:
-- `apiKey` (string, required): Your API key for authenticating with the Nuedesk server.
-- `user`  (optional): An object containing user information.
+- `appKey` (string, required): Your app key, shown as **App ID** under Settings → Mobile SDK in your Nuedesk dashboard. Use only the App ID in your app: never ship the app secret.
+- `url` (string, optional): Your workspace URL, shown as **API Base Endpoint** (or **API Domain**) under Settings → Mobile SDK (for example `https://your-workspace.nuedesk.com`). The SDK appends `/sdk/v1` itself, so don't include a path. Defaults to `https://chat-widget.nuedesk.com`.
+- `user` (object, optional): The signed-in user. See [Identify the user](#3-identify-the-user).
+- `onClose` (function, optional): For `NueChatSDK.Page` only. Called when the user taps the close (X) button on the chat home screen. Use it to leave the chat screen, e.g. `navigation.goBack()`. If omitted, Android simulates a hardware back press (so your navigator's back handling runs); on iOS nothing happens, so iOS apps should provide it.
 
-#### Example:
+- `onLinkPress` (function, optional): Called with the URL when the user taps a link inside the chat (for example in a help article). Links never open inside the chat itself, since there would be no way back. Use this to open them your own way, such as an in-app browser. If omitted, links open with the system handler (`Linking.openURL`): the browser for web links, or the matching app for `mailto:`, `tel:` and deep links.
+
+#### Example: closing the chat
 ```tsx
 NueChatSDK.initialize({
-  apiKey: 'YOUR_API_KEY',
-  user: {
-    id: 'user-123',
-    email: 'user@example.com',
-    firstName: 'John',
-    lastName: 'Doe',
-  },
+  appKey: 'YOUR_APP_KEY',
+  url: 'https://your-workspace.nuedesk.com',
+  onClose: () => navigationRef.goBack(),
 });
 ```
 
-#### User Object:
-- `id` (string, required): A unique identifier for the user.
-- `email` (string, required): The user's email address.
-- `firstName` (string, optional): The user's first name.
-- `lastName` (string, optional): The user's last name.
+#### Example: opening links in an in-app browser
+```tsx
+import { Linking } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+
+NueChatSDK.initialize({
+  appKey: 'YOUR_APP_KEY',
+  url: 'https://your-workspace.nuedesk.com',
+  onLinkPress: (url) => {
+    if (url.startsWith('http')) WebBrowser.openBrowserAsync(url);
+    else Linking.openURL(url);
+  },
+});
+```
 
 ---
 
@@ -198,7 +345,7 @@ This project is licensed under the [MIT License](LICENSE).
 
 ## Support
 
-If you encounter any issues or have questions, feel free to open an issue on the [GitHub repository](https://github.com/your-org/nuechat-react-native/issues).
+If you encounter any issues or have questions, feel free to open an issue on the [GitHub repository](https://github.com/Nuedesk/nuechat-react-native/issues).
 
 ---
 

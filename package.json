@@ -1,6 +1,6 @@
 {
   "name": "@nuedesk/nuechat-react-native",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Nuedesk live chat sdk for react-native application",
   "source": "./src/index.tsx",
   "main": "./lib/commonjs/index.js",

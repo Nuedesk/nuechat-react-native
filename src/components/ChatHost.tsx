@@ -9,8 +9,9 @@ import {
 import {
   Animated,
   BackHandler,
+  Dimensions,
   StyleSheet,
-  useWindowDimensions,
+  type LayoutChangeEvent,
 } from 'react-native';
 import { WebWidgetView, type WebWidgetViewHandle } from './WebWidgetView';
 import type { ChatIdentity } from '../types';
@@ -81,7 +82,16 @@ export const ChatHost = ({
   const [generation, setGeneration] = useState(0);
   const builtAt = useRef(Date.now());
   const widgetRef = useRef<WebWidgetViewHandle>(null);
-  const { height } = useWindowDimensions();
+  // Slide by the layer's own height. On Android the window height can be
+  // shorter than the layer (edge-to-edge, navigation bar), which would leave
+  // the top of the hidden chat showing at the bottom of the app.
+  const [layerHeight, setLayerHeight] = useState(
+    () => Dimensions.get('screen').height
+  );
+  const onLayout = useCallback((e: LayoutChangeEvent) => {
+    const measured = e.nativeEvent.layout.height;
+    if (measured > 0) setLayerHeight(measured);
+  }, []);
   const progress = useRef(new Animated.Value(open ? 1 : 0)).current;
 
   useEffect(() => {
@@ -145,7 +155,7 @@ export const ChatHost = ({
             {
               translateY: progress.interpolate({
                 inputRange: [0, 1],
-                outputRange: [height, 0],
+                outputRange: [layerHeight, 0],
               }),
             },
           ],
@@ -157,6 +167,7 @@ export const ChatHost = ({
       pointerEvents={open ? 'auto' : 'none'}
       accessibilityElementsHidden={!open}
       importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
+      onLayout={onLayout}
       style={[styles.layer, animatedStyle]}
     >
       <WebWidgetView

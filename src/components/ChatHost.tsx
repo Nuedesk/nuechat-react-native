@@ -14,11 +14,18 @@ import {
   type LayoutChangeEvent,
 } from 'react-native';
 import { WebWidgetView, type WebWidgetViewHandle } from './WebWidgetView';
-import type { ChatIdentity } from '../types';
+import type { ChatIdentity, OpenChatRequest, TicketRequest } from '../types';
 
 type WidgetProps = Omit<
   ComponentProps<typeof WebWidgetView>,
-  'ref' | 'active' | 'handleBackPress' | 'user' | 'push' | 'sessionReset'
+  | 'ref'
+  | 'active'
+  | 'handleBackPress'
+  | 'user'
+  | 'push'
+  | 'sessionReset'
+  | 'openRequest'
+  | 'ticketRequests'
 >;
 
 /** How often the hidden chat is rebuilt so it doesn't go stale. */
@@ -46,6 +53,10 @@ export interface ChatHostProps {
 export interface ChatHostState {
   open: boolean;
   ready: boolean;
+  /** From `openChat({ message })`, while the chat is open. */
+  openRequest?: OpenChatRequest;
+  /** `createTicket()` calls waiting for the chat page to file them. */
+  ticketRequests?: TicketRequest[];
 }
 
 interface ChatHostInternalProps extends ChatHostProps {
@@ -76,7 +87,9 @@ export const ChatHost = ({
   preload = true,
   refreshInterval = DEFAULT_REFRESH_INTERVAL_MS,
 }: ChatHostInternalProps) => {
-  const [{ open, ready }, setState] = useState(getState);
+  const [{ open, ready, openRequest, ticketRequests }, setState] =
+    useState(getState);
+  const ticketsPending = (ticketRequests?.length ?? 0) > 0;
   const { user, push, sessionReset } = useSyncExternalStore(
     subscribeToIdentity,
     getIdentity
@@ -120,19 +133,22 @@ export const ChatHost = ({
     }).start();
   }, [open, animationType, progress]);
 
-  const mounted = ready && (preload || hasOpened || open);
+  // A ticket is filed by the chat page, so it's loaded for one even when closed.
+  const mounted = ready && (preload || hasOpened || open || ticketsPending);
 
   // Rebuild the chat in the background only. If it falls due while the chat is
   // open, it's rebuilt shortly after the chat closes instead.
   useEffect(() => {
-    if (!mounted || open || refreshInterval <= 0) return undefined;
+    // Not while a ticket is being filed: a fresh page would file it again.
+    if (!mounted || open || ticketsPending || refreshInterval <= 0)
+      return undefined;
     const due = builtAt.current + refreshInterval - Date.now();
     const timer = setTimeout(() => {
       builtAt.current = Date.now();
       setGeneration((g) => g + 1);
     }, Math.max(due, MIN_REFRESH_DELAY_MS));
     return () => clearTimeout(timer);
-  }, [mounted, open, refreshInterval, generation]);
+  }, [mounted, open, ticketsPending, refreshInterval, generation]);
 
   // Android back: step back inside the widget first, and only close the chat
   // from its home screen. Registered only while open, so it runs before the
@@ -181,6 +197,8 @@ export const ChatHost = ({
         user={user}
         push={push}
         sessionReset={sessionReset}
+        openRequest={open ? openRequest : undefined}
+        ticketRequests={ticketRequests}
         active={open}
         handleBackPress={false}
       />

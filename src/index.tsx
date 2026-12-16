@@ -2,6 +2,9 @@
 export { default as NueChatSDK } from './client';
 export type { ChatHostProps } from './components/ChatHost';
 export type {
+  CreatedTicket,
+  CreateTicketOptions,
+  OpenChatOptions,
   PushRegistration,
   SDKConfig,
   SetPushTokenOptions,

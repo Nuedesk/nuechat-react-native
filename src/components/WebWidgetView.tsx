@@ -1,5 +1,10 @@
 import { WebView } from 'react-native-webview';
-import type { PushRegistration, UserData } from '../types';
+import type {
+  OpenChatRequest,
+  PushRegistration,
+  TicketRequest,
+  UserData,
+} from '../types';
 import {
   AppState,
   View,
@@ -28,6 +33,10 @@ interface WebWidgetViewProps {
   push?: PushRegistration;
   /** Set after `logout()` or a user change: the chat starts a new session. Read on load only. */
   sessionReset?: string;
+  /** From `openChat({ message })`: the chat opens a conversation with the message filled in. */
+  openRequest?: OpenChatRequest;
+  /** `createTicket()` calls for the page to file; it answers with TICKET_RESULT. */
+  ticketRequests?: TicketRequest[];
   url?: string;
   onMessageReceived?: (message: any) => void;
   /** Opens links clicked inside the widget; defaults to the system handler. */
@@ -56,6 +65,8 @@ export const WebWidgetView = forwardRef<
     user,
     push,
     sessionReset,
+    openRequest,
+    ticketRequests,
     onMessageReceived,
     onLinkPress,
     active = true,
@@ -80,6 +91,17 @@ export const WebWidgetView = forwardRef<
     window.onPushTokenUpdate && window.onPushTokenUpdate(window.__NUECHAT_PUSH__);
     true;`
     : '';
+  // The page handles each request once (by id), so sending it again is safe.
+  const openScript = openRequest
+    ? `window.__NUECHAT_OPEN__ = ${JSON.stringify(openRequest)};
+    window.onOpenChatRequest && window.onOpenChatRequest(window.__NUECHAT_OPEN__);
+    true;`
+    : '';
+  const ticketScript = ticketRequests?.length
+    ? `window.__NUECHAT_TICKETS__ = ${JSON.stringify(ticketRequests)};
+    if (window.onCreateTicketRequest) window.__NUECHAT_TICKETS__.forEach(window.onCreateTicketRequest);
+    true;`
+    : '';
   const resetScript = sessionReset
     ? `window.__NUECHAT_RESET__ = ${JSON.stringify(sessionReset)};`
     : '';
@@ -94,6 +116,14 @@ export const WebWidgetView = forwardRef<
   useEffect(() => {
     if (pushScript) webViewRef.current?.injectJavaScript(pushScript);
   }, [pushScript]);
+
+  useEffect(() => {
+    if (openScript) webViewRef.current?.injectJavaScript(openScript);
+  }, [openScript]);
+
+  useEffect(() => {
+    if (ticketScript) webViewRef.current?.injectJavaScript(ticketScript);
+  }, [ticketScript]);
 
   // The conversation the chat is showing, to skip notifying about it.
   const currentConversationId = useRef<string | undefined>(undefined);
@@ -127,6 +157,8 @@ export const WebWidgetView = forwardRef<
         // Covers a user or token set while the page was still loading.
         if (user) webViewRef.current?.injectJavaScript(userScript);
         if (pushScript) webViewRef.current?.injectJavaScript(pushScript);
+        if (openScript) webViewRef.current?.injectJavaScript(openScript);
+        if (ticketScript) webViewRef.current?.injectJavaScript(ticketScript);
       }
       if (data.type === 'ACTIVE_CONVERSATION_CHANGED') {
         currentConversationId.current = data.conversationId

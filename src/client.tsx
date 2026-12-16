@@ -10,13 +10,20 @@ import notificationService from './services/notification.service';
 import conversationSocketService from './services/conversation.socket.service';
 import type {
   ChatIdentity,
+  CreatedTicket,
+  CreateTicketOptions,
+  OpenChatOptions,
   SDKConfig,
   SetPushTokenOptions,
+  TicketRequest,
   UserData,
 } from './types';
 
-const newSessionReset = () =>
+const newId = () =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const newSessionReset = newId;
+/** How long `createTicket()` waits for the chat to file the ticket. */
+const TICKET_TIMEOUT_MS = 30 * 1000;
 
 /** The widget, kept in step with `registerUser()` and `setPushToken()`. */
 const PageView = ({
@@ -63,6 +70,14 @@ class NueChatSDK {
   private identityListeners = new Set<() => void>();
   private identity: ChatIdentity = {};
   private chatState: ChatHostState = { open: false, ready: false };
+  private pendingTickets = new Map<
+    string,
+    {
+      resolve: (ticket: CreatedTicket) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
 
   public isInitialized: boolean = false;
 
@@ -151,6 +166,13 @@ class NueChatSDK {
    */
   logout = (): void => {
     if (this.chatState.open) this.updateChatState({ open: false });
+    // Not for the next user: they'd be filed as the signed-out one.
+    [...this.pendingTickets.keys()].forEach((id) =>
+      this.settleTicket(
+        id,
+        new Error('The user signed out before the ticket was created.')
+      )
+    );
     this.updateIdentity({ user: undefined, sessionReset: newSessionReset() });
   };
 
@@ -228,35 +250,110 @@ class NueChatSDK {
 
   /**
    * Opens the chat from anywhere in the app. Requires `<NueChatSDK.Host />` to
-   * be mounted.
+   * be mounted. With `message`, it goes straight to a conversation with the
+   * message filled in, for the user to send.
    */
-  openChat = (): void => {
+  openChat = (options: OpenChatOptions = {}): void => {
     this.getWidgetUrl(); // Same checks as Page: initialized and a valid URL.
     if (this.chatListeners.size === 0) {
       console.warn(
         '[NueChatSDK] openChat() was called but <NueChatSDK.Host /> is not mounted.'
       );
     }
-    this.setChatOpen(true);
+    const message = options.message?.trim();
+    this.updateChatState(
+      message
+        ? { open: true, openRequest: { id: newId(), message } }
+        : { open: true }
+    );
   };
 
   /** Closes the chat opened with `openChat()`. */
   closeChat = (): void => {
-    this.setChatOpen(false);
+    this.updateChatState({ open: false, openRequest: undefined });
+  };
+
+  /**
+   * Files a support ticket for the registered user, without opening the chat.
+   * The user must be registered with a `userHash` (see "Verify the user"), and
+   * `<NueChatSDK.Host />` must be mounted: the chat files it, in the background.
+   * Resolves with the new ticket; rejects with the reason if it can't be filed.
+   */
+  createTicket = ({
+    subject,
+    message,
+  }: CreateTicketOptions): Promise<CreatedTicket> => {
+    try {
+      this.getWidgetUrl(); // Initialized, with a valid URL.
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const user = this.identity.user;
+    if (!user?.email || !user.userHash) {
+      return Promise.reject(
+        new Error(
+          'createTicket() needs a verified user: call registerUser() with a userHash first.'
+        )
+      );
+    }
+    if (!subject?.trim() || !message?.trim()) {
+      return Promise.reject(
+        new Error('createTicket() needs a subject and a message.')
+      );
+    }
+    if (this.chatListeners.size === 0) {
+      return Promise.reject(
+        new Error('createTicket() needs <NueChatSDK.Host /> to be mounted.')
+      );
+    }
+
+    const request: TicketRequest = {
+      id: newId(),
+      subject: subject.trim(),
+      message: message.trim(),
+    };
+    return new Promise<CreatedTicket>((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          this.settleTicket(
+            request.id,
+            new Error('Timed out while creating the ticket. Try again.')
+          ),
+        TICKET_TIMEOUT_MS
+      );
+      this.pendingTickets.set(request.id, { resolve, reject, timer });
+      this.updateChatState({
+        ticketRequests: [...(this.chatState.ticketRequests ?? []), request],
+      });
+    });
   };
 
   /** Whether the chat opened with `openChat()` is currently showing. */
   isChatOpen = (): boolean => this.chatState.open;
 
-  private setChatOpen(open: boolean): void {
-    this.updateChatState({ open });
+  /** Settles a `createTicket()` call with the ticket, or the error. */
+  private settleTicket(id: string, result: CreatedTicket | Error): void {
+    const pending = this.pendingTickets.get(id);
+    if (!pending) return;
+    this.pendingTickets.delete(id);
+    clearTimeout(pending.timer);
+    const remaining = (this.chatState.ticketRequests ?? []).filter(
+      (request) => request.id !== id
+    );
+    this.updateChatState({
+      ticketRequests: remaining.length ? remaining : undefined,
+    });
+    if (result instanceof Error) pending.reject(result);
+    else pending.resolve(result);
   }
 
   private updateChatState(change: Partial<ChatHostState>): void {
     const next = { ...this.chatState, ...change };
     if (
       next.open === this.chatState.open &&
-      next.ready === this.chatState.ready
+      next.ready === this.chatState.ready &&
+      next.openRequest === this.chatState.openRequest &&
+      next.ticketRequests === this.chatState.ticketRequests
     )
       return;
     this.chatState = next;
@@ -321,6 +418,19 @@ class NueChatSDK {
   };
 
   private handleWidgetMessage = (event: any): void => {
+    if (event?.type === 'TICKET_RESULT' && event.id) {
+      this.settleTicket(
+        String(event.id),
+        event.ok && event.ticket?.id
+          ? {
+              id: Number(event.ticket.id),
+              ticketNumber: String(event.ticket.ticketNumber),
+            }
+          : new Error(event.message || 'Could not create the ticket.')
+      );
+      return;
+    }
+
     if (event?.type === 'CLOSE_WIDGET') {
       this.requestClose();
       return;

@@ -126,4 +126,52 @@ describe('WebWidgetView notifications', () => {
       'window.__NUECHAT_RESET__ = "r1";'
     );
   });
+
+  it('sends an openChat({ message }) request to the chat, and again once it loads', () => {
+    const { rerender } = render(
+      <WebWidgetView appKey="key" url="https://x.test" />
+    );
+    expect(mockInject).not.toHaveBeenCalled();
+
+    rerender(
+      <WebWidgetView
+        appKey="key"
+        url="https://x.test"
+        openRequest={{ id: 'o1', message: 'Where is my payout?' }}
+      />
+    );
+    expect(mockInject).toHaveBeenLastCalledWith(
+      expect.stringContaining(
+        'window.__NUECHAT_OPEN__ = {"id":"o1","message":"Where is my payout?"};'
+      )
+    );
+
+    mockInject.mockClear();
+    send({ type: 'WEBVIEW_LOADED' });
+    expect(mockInject).toHaveBeenCalledWith(
+      expect.stringContaining('window.onOpenChatRequest')
+    );
+  });
+
+  it('hands createTicket() requests to the chat, and again once it loads', () => {
+    const request = { id: 't1', subject: 'Payout', message: 'Missing' };
+    render(
+      <WebWidgetView
+        appKey="key"
+        url="https://x.test"
+        ticketRequests={[request]}
+      />
+    );
+    expect(mockInject).toHaveBeenLastCalledWith(
+      expect.stringContaining(
+        'window.__NUECHAT_TICKETS__ = [{"id":"t1","subject":"Payout","message":"Missing"}];'
+      )
+    );
+
+    mockInject.mockClear();
+    send({ type: 'WEBVIEW_LOADED' });
+    expect(mockInject).toHaveBeenCalledWith(
+      expect.stringContaining('window.onCreateTicketRequest')
+    );
+  });
 });

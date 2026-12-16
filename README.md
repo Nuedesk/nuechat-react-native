@@ -131,6 +131,12 @@ import { NueChatSDK } from '@nuedesk/nuechat-react-native';
 
 To close the chat from your own code, call `NueChatSDK.closeChat()`.
 
+To open the chat with a message already written, pass `message`. The chat goes to the user's open conversation, or starts one, with the message in the message box for them to send. Outside business hours, it fills in the ticket form instead.
+
+```tsx
+NueChatSDK.openChat({ message: `Question about order ${order.id}` });
+```
+
 `Host` accepts optional props:
 - `animationType`: `'slide'` (default), `'fade'` or `'none'`.
 - `preload`: set to `false` to load the chat on first open instead of at startup. Defaults to `true`.
@@ -180,6 +186,7 @@ NueChatSDK.registerUser({
   lastName: 'Doe',
   phoneCode: '+1',
   phone: '5550100',
+  metadata: { plan: 'pro', merchantId: 'M-1042' },
 });
 ```
 
@@ -202,6 +209,9 @@ NueChatSDK.initialize({
 | `phoneCode` | No | Country calling code, such as `+1`. |
 | `phone` | No | Phone number, without the country code. |
 | `userHash` | No | Your server's signature for the user. See [Verify the user](#verify-the-user). |
+| `metadata` | No | Extra details saved on the user's contact, which your team sees with their conversations and tickets. See below. |
+
+`metadata` holds flat key/value pairs: text, numbers, `true`/`false` or `null`. It can have at most 50 keys, keys up to 100 characters and text up to 1000 characters. It's saved when the user starts a chat or files a ticket, and merged with what's already saved: keys you send replace the old values, and other keys stay. A contact that already exists is updated only for a user verified with [`userHash`](#verify-the-user), since anyone can type someone else's email.
 
 Without a registered user, the chat asks for these details if your widget settings require them.
 
@@ -252,6 +262,24 @@ NueChatSDK.registerUser({
 ```
 
 Without a valid `userHash`, the chat works as before, with the conversations from this device. Refreshing the app secret makes existing signatures invalid, so sign again with the new one.
+
+### 4. Create a ticket (optional)
+
+To file a support ticket from your own screen, without opening the chat, call `createTicket()`. The user must be registered with a [`userHash`](#verify-the-user), so tickets can't be filed under someone else's email. It needs `<NueChatSDK.Host />` mounted ([Option A](#option-a-open-it-from-anywhere-recommended)): the chat files the ticket in the background, and stays closed.
+
+```tsx
+try {
+  const ticket = await NueChatSDK.createTicket({
+    subject: 'Payout missing',
+    message: 'My payout from Monday has not arrived.',
+  });
+  console.log(`Ticket ${ticket.ticketNumber} created`);
+} catch (error) {
+  // Not verified, no Host, offline, or the server refused it: error.message says why.
+}
+```
+
+It resolves with `{ id, ticketNumber }`. Your team sees the ticket in the dashboard, from the user's contact.
 
 ---
 

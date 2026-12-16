@@ -545,6 +545,143 @@ describe('NueChatSDK (React Native)', () => {
       expect(backHandlers).toHaveLength(0);
     });
 
+    it('opens with a message filled in, once per call, and forgets it on close', () => {
+      sdk.initialize(defaultConfig);
+      render(<sdk.Host />);
+
+      act(() => sdk.openChat({ message: '  Where is my payout?  ' }));
+      const first = lastWidgetProps().openRequest;
+      expect(first).toEqual({
+        id: expect.any(String),
+        message: 'Where is my payout?',
+      });
+
+      act(() => sdk.openChat({ message: 'Where is my payout?' }));
+      expect(lastWidgetProps().openRequest.id).not.toBe(first.id);
+
+      act(() => sdk.closeChat());
+      expect(lastWidgetProps().openRequest).toBeUndefined();
+
+      act(() => sdk.openChat());
+      expect(lastWidgetProps().openRequest).toBeUndefined();
+      expect(mounts).toBe(1);
+    });
+
+    describe('createTicket()', () => {
+      const verifiedUser: UserData = { ...validUser, userHash: 'signed-hash' };
+      const answer = (event: object) =>
+        act(() => lastWidgetProps().onMessageReceived(event));
+
+      it('has the chat file the ticket, then resolves with it', async () => {
+        sdk.initialize(defaultConfig);
+        sdk.registerUser(verifiedUser);
+        render(<sdk.Host />);
+
+        let ticket: Promise<unknown>;
+        act(() => {
+          ticket = sdk.createTicket({
+            subject: ' Payout ',
+            message: ' Missing ',
+          });
+        });
+        const [request] = lastWidgetProps().ticketRequests;
+        expect(request).toEqual({
+          id: expect.any(String),
+          subject: 'Payout',
+          message: 'Missing',
+        });
+
+        answer({
+          type: 'TICKET_RESULT',
+          id: request.id,
+          ok: true,
+          ticket: { id: 42, ticketNumber: 'T-0042' },
+        });
+
+        await expect(ticket!).resolves.toEqual({
+          id: 42,
+          ticketNumber: 'T-0042',
+        });
+        expect(lastWidgetProps().ticketRequests).toBeUndefined();
+        expect(sdk.isChatOpen()).toBe(false);
+      });
+
+      it("rejects with the chat's reason", async () => {
+        sdk.initialize(defaultConfig);
+        sdk.registerUser(verifiedUser);
+        render(<sdk.Host />);
+
+        let ticket: Promise<unknown>;
+        act(() => {
+          ticket = sdk.createTicket({ subject: 'a', message: 'b' });
+        });
+        answer({
+          type: 'TICKET_RESULT',
+          id: lastWidgetProps().ticketRequests[0].id,
+          ok: false,
+          message: 'createTicket() needs a verified user',
+        });
+
+        await expect(ticket!).rejects.toThrow('needs a verified user');
+      });
+
+      it('loads the chat for it with preload={false}', () => {
+        sdk.initialize(defaultConfig);
+        sdk.registerUser(verifiedUser);
+        render(<sdk.Host preload={false} />);
+        expect(mounts).toBe(0);
+
+        act(() => {
+          void sdk.createTicket({ subject: 'a', message: 'b' }).catch(() => {});
+        });
+
+        expect(mounts).toBe(1);
+      });
+
+      it('times out, and gives up on sign-out', async () => {
+        jest.useFakeTimers();
+        sdk.initialize(defaultConfig);
+        sdk.registerUser(verifiedUser);
+        render(<sdk.Host />);
+
+        let slow: Promise<unknown>;
+        let signedOut: Promise<unknown>;
+        act(() => {
+          slow = sdk.createTicket({ subject: 'a', message: 'b' });
+        });
+        act(() => jest.advanceTimersByTime(30 * 1000));
+        await expect(slow!).rejects.toThrow('Timed out');
+
+        act(() => {
+          signedOut = sdk.createTicket({ subject: 'a', message: 'b' });
+        });
+        act(() => sdk.logout());
+        await expect(signedOut!).rejects.toThrow('signed out');
+      });
+
+      it('needs a verified user, a subject and message, and the Host', async () => {
+        sdk.initialize(defaultConfig);
+        await expect(
+          sdk.createTicket({ subject: 'a', message: 'b' })
+        ).rejects.toThrow('needs a verified user');
+
+        sdk.registerUser(validUser);
+        await expect(
+          sdk.createTicket({ subject: 'a', message: 'b' })
+        ).rejects.toThrow('needs a verified user');
+
+        sdk.registerUser(verifiedUser);
+        await expect(
+          sdk.createTicket({ subject: 'a', message: 'b' })
+        ).rejects.toThrow('<NueChatSDK.Host /> to be mounted');
+
+        render(<sdk.Host />);
+        await expect(
+          sdk.createTicket({ subject: ' ', message: 'b' })
+        ).rejects.toThrow('needs a subject and a message');
+      });
+    });
+
     it('throws if the SDK is not initialized', () => {
       expect(() => sdk.openChat()).toThrow(
         'SDK is not initialized. Call initialize() first.'

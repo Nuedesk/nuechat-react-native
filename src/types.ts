@@ -43,6 +43,14 @@ export interface UserData {
    * with your Mobile SDK app secret, as hex.
    */
   userHash?: string;
+  /**
+   * Extra details to save on the user's contact, shown to your team with their
+   * conversations and tickets. Flat key/value pairs: at most 50 keys, keys up
+   * to 100 characters, text values up to 1000. Sent when the user starts a chat
+   * or files a ticket. It updates a contact that already exists only for a user
+   * verified with `userHash`.
+   */
+  metadata?: Record<string, string | number | boolean | null>;
 }
 
 /** A device push token passed to `setPushToken()`, as sent to the chat. */
@@ -69,4 +77,35 @@ export interface ChatIdentity {
   push?: PushRegistration;
   /** Changes when the chat must start a new session (logout or a user change). */
   sessionReset?: string;
+}
+
+export interface OpenChatOptions {
+  /**
+   * Text to put in the message box, for the user to review and send. The chat
+   * continues their open conversation, or starts a new one. Outside business
+   * hours it fills in the ticket form instead.
+   */
+  message?: string;
+}
+
+/** A request from `openChat({ message })`, delivered to the chat once. */
+export interface OpenChatRequest {
+  id: string;
+  message: string;
+}
+
+export interface CreateTicketOptions {
+  subject: string;
+  /** The ticket's first message. */
+  message: string;
+}
+
+/** A `createTicket()` call, filed by the chat page. */
+export interface TicketRequest extends CreateTicketOptions {
+  id: string;
+}
+
+export interface CreatedTicket {
+  id: number;
+  ticketNumber: string;
 }

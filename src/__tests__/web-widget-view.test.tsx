@@ -175,3 +175,20 @@ describe('WebWidgetView notifications', () => {
     );
   });
 });
+
+describe('WebWidgetView debugging', () => {
+  const dev = (global as any).__DEV__;
+  afterEach(() => {
+    (global as any).__DEV__ = dev;
+  });
+
+  it('can be inspected only in development builds', () => {
+    (global as any).__DEV__ = false;
+    render(<WebWidgetView appKey="key" url="https://x.test" />);
+    expect(mockWebViewProps.webviewDebuggingEnabled).toBe(false);
+
+    (global as any).__DEV__ = true;
+    render(<WebWidgetView appKey="key" url="https://x.test" />);
+    expect(mockWebViewProps.webviewDebuggingEnabled).toBe(true);
+  });
+});

@@ -272,7 +272,7 @@ export const WebWidgetView = forwardRef<
           textZoom={100}
           allowFileAccess={true}
           originWhitelist={['*']}
-          webviewDebuggingEnabled={true}
+          webviewDebuggingEnabled={__DEV__}
         />
 
         {/* Skeleton Loader */}

@@ -207,6 +207,70 @@ describe('NueChatSDK (React Native)', () => {
     });
   });
 
+  describe('logout()', () => {
+    const widgetMock = WebWidgetView as unknown as jest.Mock;
+    const lastProps = () => widgetMock.mock.calls.at(-1)[0];
+    const otherUser = { ...validUser, id: 'other-user', email: 'b@x.com' };
+
+    beforeEach(() => widgetMock.mockClear());
+
+    it('forgets the user and starts a new chat session', () => {
+      sdk.initialize(defaultConfig);
+      sdk.registerUser(validUser);
+      render(sdk.Page());
+      expect(lastProps().sessionReset).toBeUndefined();
+
+      act(() => sdk.logout());
+
+      expect(lastProps().user).toBeUndefined();
+      expect(lastProps().sessionReset).toEqual(expect.any(String));
+    });
+
+    it('keeps the push token for the new session', () => {
+      sdk.initialize(defaultConfig);
+      sdk.setPushToken('device-token');
+      render(sdk.Page());
+
+      act(() => sdk.logout());
+
+      expect(lastProps().push).toEqual(
+        expect.objectContaining({ token: 'device-token' })
+      );
+    });
+
+    it('uses a new session id on every logout', () => {
+      sdk.initialize(defaultConfig);
+      render(sdk.Page());
+
+      act(() => sdk.logout());
+      const first = lastProps().sessionReset;
+      act(() => sdk.logout());
+
+      expect(lastProps().sessionReset).not.toBe(first);
+    });
+
+    it('starts a new session when a different user registers', () => {
+      sdk.initialize(defaultConfig);
+      sdk.registerUser(validUser);
+      render(sdk.Page());
+
+      act(() => sdk.registerUser(otherUser));
+
+      expect(lastProps().user).toEqual(otherUser);
+      expect(lastProps().sessionReset).toEqual(expect.any(String));
+    });
+
+    it('keeps the session when a logged-out user signs in', () => {
+      sdk.initialize(defaultConfig);
+      render(sdk.Page());
+
+      act(() => sdk.registerUser(validUser));
+      act(() => sdk.registerUser({ ...validUser, firstName: 'Updated' }));
+
+      expect(lastProps().sessionReset).toBeUndefined();
+    });
+  });
+
   describe('Page()', () => {
     it('throws if SDK not initialized', () => {
       expect(() => sdk.Page()).toThrow(

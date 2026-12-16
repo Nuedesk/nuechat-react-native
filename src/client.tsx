@@ -15,17 +15,35 @@ import type {
   UserData,
 } from './types';
 
+const newSessionReset = () =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
 /** The widget, kept in step with `registerUser()` and `setPushToken()`. */
 const PageView = ({
   subscribeToIdentity,
   getIdentity,
   ...props
-}: Omit<ComponentProps<typeof WebWidgetView>, 'user' | 'push' | 'ref'> & {
+}: Omit<
+  ComponentProps<typeof WebWidgetView>,
+  'user' | 'push' | 'sessionReset' | 'ref'
+> & {
   subscribeToIdentity: (listener: () => void) => () => void;
   getIdentity: () => ChatIdentity;
 }) => {
-  const { user, push } = useSyncExternalStore(subscribeToIdentity, getIdentity);
-  return <WebWidgetView {...props} user={user} push={push} />;
+  const { user, push, sessionReset } = useSyncExternalStore(
+    subscribeToIdentity,
+    getIdentity
+  );
+  // A new session needs a fresh page.
+  return (
+    <WebWidgetView
+      key={sessionReset ?? 'initial'}
+      {...props}
+      user={user}
+      push={push}
+      sessionReset={sessionReset}
+    />
+  );
 };
 
 /**
@@ -115,13 +133,31 @@ class NueChatSDK {
     if (!userData.id || !userData.email) {
       throw new Error('User ID and Email are required to register a user.');
     }
-    this.updateIdentity({ user: userData });
+    const previous = this.identity.user;
+    // A different person on this device: don't show them the previous chats.
+    const switched = !!previous && String(previous.id) !== String(userData.id);
+    this.updateIdentity(
+      switched
+        ? { user: userData, sessionReset: newSessionReset() }
+        : { user: userData }
+    );
+  };
+
+  /**
+   * Call when the user signs out of your app. Forgets the registered user and
+   * starts a new chat session, so the next person on this device doesn't see
+   * their conversations or get notified about their replies. The push token
+   * stays registered, for the new session.
+   */
+  logout = (): void => {
+    if (this.chatState.open) this.updateChatState({ open: false });
+    this.updateIdentity({ user: undefined, sessionReset: newSessionReset() });
   };
 
   /**
    * Lets support replies reach this device as push notifications, including
    * when the app is in the background or closed. Pass the device token from
-   * your push library; pass `null` to stop (for example when the user signs out).
+   * your push library; pass `null` to stop push notifications on this device.
    */
   setPushToken = (
     token: string | null,

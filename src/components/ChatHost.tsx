@@ -18,7 +18,7 @@ import type { ChatIdentity } from '../types';
 
 type WidgetProps = Omit<
   ComponentProps<typeof WebWidgetView>,
-  'ref' | 'active' | 'handleBackPress' | 'user' | 'push'
+  'ref' | 'active' | 'handleBackPress' | 'user' | 'push' | 'sessionReset'
 >;
 
 /** How often the hidden chat is rebuilt so it doesn't go stale. */
@@ -77,7 +77,10 @@ export const ChatHost = ({
   refreshInterval = DEFAULT_REFRESH_INTERVAL_MS,
 }: ChatHostInternalProps) => {
   const [{ open, ready }, setState] = useState(getState);
-  const { user, push } = useSyncExternalStore(subscribeToIdentity, getIdentity);
+  const { user, push, sessionReset } = useSyncExternalStore(
+    subscribeToIdentity,
+    getIdentity
+  );
   const [hasOpened, setHasOpened] = useState(false);
   const [generation, setGeneration] = useState(0);
   const builtAt = useRef(Date.now());
@@ -171,11 +174,13 @@ export const ChatHost = ({
       style={[styles.layer, animatedStyle]}
     >
       <WebWidgetView
-        key={generation}
+        // A new session (logout or a user change) needs a fresh page.
+        key={`${generation}:${sessionReset ?? 'initial'}`}
         ref={widgetRef}
         {...getWidgetProps()}
         user={user}
         push={push}
+        sessionReset={sessionReset}
         active={open}
         handleBackPress={false}
       />

@@ -201,8 +201,57 @@ NueChatSDK.initialize({
 | `lastName` | No | Last name. |
 | `phoneCode` | No | Country calling code, such as `+1`. |
 | `phone` | No | Phone number, without the country code. |
+| `userHash` | No | Your server's signature for the user. See [Verify the user](#verify-the-user). |
 
 Without a registered user, the chat asks for these details if your widget settings require them.
+
+When the user signs out, call `logout()`:
+
+```tsx
+NueChatSDK.logout();
+```
+
+The next person on the device then starts a new chat: they don't see the previous user's conversations or get notified about their replies. Conversations started while signed out stay with the user when they sign in.
+
+#### Verify the user
+
+By default, the chat shows the conversations started on this device. To show a user all their conversations, on any device and after signing back in, have your server sign their email and pass the signature as `userHash`.
+
+Compute it on your server, never in the app: an HMAC-SHA256 of the user's email, keyed with your **app secret** (Settings → Mobile SDK), as hex. Sign exactly the email you pass to `registerUser()`.
+
+```js
+// Node.js, on your server
+const crypto = require('crypto');
+
+const userHash = crypto
+  .createHmac('sha256', process.env.NUEDESK_APP_SECRET)
+  .update(user.email)
+  .digest('hex');
+```
+
+```python
+# Python
+import hmac, hashlib
+
+user_hash = hmac.new(NUEDESK_APP_SECRET.encode(), user.email.encode(), hashlib.sha256).hexdigest()
+```
+
+```php
+// PHP
+$userHash = hash_hmac('sha256', $user->email, getenv('NUEDESK_APP_SECRET'));
+```
+
+Return it to the app with the user's profile, then:
+
+```tsx
+NueChatSDK.registerUser({
+  id: user.id,
+  email: user.email,
+  userHash: user.nuedeskHash,
+});
+```
+
+Without a valid `userHash`, the chat works as before, with the conversations from this device. Refreshing the app secret makes existing signatures invalid, so sign again with the new one.
 
 ---
 
@@ -277,7 +326,7 @@ messaging()
 
 `handleNotificationOpen()` opens the chat with `NueChatSDK.Host` and ignores other notifications.
 
-When the user signs out, call `NueChatSDK.setPushToken(null)`.
+Keep the token set when the user signs out: replies to conversations started while signed out still reach the device. To turn push notifications off on the device, call `NueChatSDK.setPushToken(null)`.
 
 While your app is open, the SDK shows chat notifications itself. If your app displays notifications in the foreground, skip chat ones with `NueChatSDK.isChatNotification(data)`.
 

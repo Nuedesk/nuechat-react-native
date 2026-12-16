@@ -36,6 +36,13 @@ export interface UserData {
   lastName?: string;
   phoneCode?: string;
   phone?: string;
+  /**
+   * Proves the user is who the app says, so the chat can show their
+   * conversations from other devices and from before they signed out.
+   * Computed by your server, never in the app: HMAC-SHA256 of `email`, keyed
+   * with your Mobile SDK app secret, as hex.
+   */
+  userHash?: string;
 }
 
 /** A device push token passed to `setPushToken()`, as sent to the chat. */
@@ -60,4 +67,6 @@ export interface ChatIdentity {
   user?: UserData;
   /** `undefined` until `setPushToken()` is called. */
   push?: PushRegistration;
+  /** Changes when the chat must start a new session (logout or a user change). */
+  sessionReset?: string;
 }

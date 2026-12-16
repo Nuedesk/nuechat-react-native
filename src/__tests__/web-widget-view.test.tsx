@@ -117,4 +117,13 @@ describe('WebWidgetView notifications', () => {
       expect.stringContaining('"token":"t2"')
     );
   });
+
+  it('tells the chat to start a new session before it loads', () => {
+    render(
+      <WebWidgetView appKey="key" url="https://x.test" sessionReset="r1" />
+    );
+    expect(mockWebViewProps.injectedJavaScriptBeforeContentLoaded).toContain(
+      'window.__NUECHAT_RESET__ = "r1";'
+    );
+  });
 });

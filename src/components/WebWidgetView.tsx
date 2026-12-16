@@ -26,6 +26,8 @@ interface WebWidgetViewProps {
   user?: UserData;
   /** The device push token from `setPushToken()`; registered by the chat. */
   push?: PushRegistration;
+  /** Set after `logout()` or a user change: the chat starts a new session. Read on load only. */
+  sessionReset?: string;
   url?: string;
   onMessageReceived?: (message: any) => void;
   /** Opens links clicked inside the widget; defaults to the system handler. */
@@ -53,6 +55,7 @@ export const WebWidgetView = forwardRef<
     url,
     user,
     push,
+    sessionReset,
     onMessageReceived,
     onLinkPress,
     active = true,
@@ -77,7 +80,12 @@ export const WebWidgetView = forwardRef<
     window.onPushTokenUpdate && window.onPushTokenUpdate(window.__NUECHAT_PUSH__);
     true;`
     : '';
-  const initialScript = useRef(`${userScript}\n${pushScript}`).current;
+  const resetScript = sessionReset
+    ? `window.__NUECHAT_RESET__ = ${JSON.stringify(sessionReset)};`
+    : '';
+  const initialScript = useRef(
+    `${resetScript}\n${userScript}\n${pushScript}`
+  ).current;
 
   useEffect(() => {
     if (user) webViewRef.current?.injectJavaScript(userScript);

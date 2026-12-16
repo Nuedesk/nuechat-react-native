@@ -5,6 +5,9 @@ const mockNative = {
   createChannel: jest.fn(),
   display: jest.fn(),
   cancel: jest.fn(),
+  takeOpenedNotification: jest.fn(),
+  addListener: jest.fn(),
+  removeListeners: jest.fn(),
 };
 let mockModule: typeof mockNative | null = mockNative;
 
@@ -153,6 +156,87 @@ describe('notification service', () => {
 
       expect(warn).toHaveBeenCalledTimes(1);
       warn.mockRestore();
+    });
+  });
+
+  describe('onOpened', () => {
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+    /** A fresh service, sharing one module registry (and React Native) with the test. */
+    const loadWithNative = () => {
+      jest.resetModules();
+      const rn = require('react-native');
+      const service: Service =
+        require('../services/notification.service').default;
+      let appStateChange: ((state: string) => void) | undefined;
+      jest
+        .spyOn(rn.AppState, 'addEventListener')
+        .mockImplementation((_type: any, handler: any) => {
+          appStateChange = handler;
+          return { remove: jest.fn() } as any;
+        });
+      return {
+        service,
+        tap: () => rn.DeviceEventEmitter.emit('NueChatNotificationOpened'),
+        foreground: () => appStateChange?.('active'),
+      };
+    };
+
+    beforeEach(() => {
+      mockNative.takeOpenedNotification.mockReset();
+      mockNative.takeOpenedNotification.mockResolvedValue(null);
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('reports the tap that brought the app back', async () => {
+      mockNative.takeOpenedNotification.mockResolvedValueOnce(
+        JSON.stringify({ nuechat: '1', conversationId: '7' })
+      );
+      const listener = jest.fn();
+
+      loadWithNative().service.onOpened(listener);
+      await flush();
+
+      expect(listener).toHaveBeenCalledWith({
+        nuechat: '1',
+        conversationId: '7',
+      });
+    });
+
+    it('reports taps while running, and ones it missed on returning to the foreground', async () => {
+      const listener = jest.fn();
+      const { service, tap, foreground } = loadWithNative();
+      service.onOpened(listener);
+      await flush();
+      expect(listener).not.toHaveBeenCalled();
+
+      mockNative.takeOpenedNotification.mockResolvedValueOnce('{}');
+      tap();
+      await flush();
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      mockNative.takeOpenedNotification.mockResolvedValueOnce('{"a":"1"}');
+      foreground();
+      await flush();
+      expect(listener).toHaveBeenLastCalledWith({ a: '1' });
+    });
+
+    it('stops when unsubscribed, and does nothing without the native module', async () => {
+      const listener = jest.fn();
+      const { service, tap } = loadWithNative();
+      const stop = service.onOpened(listener);
+      await flush();
+      stop();
+
+      mockNative.takeOpenedNotification.mockResolvedValueOnce('{}');
+      tap();
+      await flush();
+      expect(listener).not.toHaveBeenCalled();
+
+      mockModule = null;
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      expect(() => loadService().onOpened(listener)()).not.toThrow();
     });
   });
 });

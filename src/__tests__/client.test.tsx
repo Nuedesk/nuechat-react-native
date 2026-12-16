@@ -284,6 +284,33 @@ describe('NueChatSDK (React Native)', () => {
     });
   });
 
+  describe('notification taps', () => {
+    it('opens the chat when the user taps a chat notification', () => {
+      const notificationService =
+        require('../services/notification.service').default;
+      let onTap: (() => void) | undefined;
+      const stop = jest.fn();
+      const spy = jest
+        .spyOn(notificationService, 'onOpened')
+        .mockImplementation((listener: any) => {
+          onTap = listener;
+          return stop;
+        });
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      sdk.initialize(defaultConfig);
+      sdk.initialize(defaultConfig);
+      expect(stop).toHaveBeenCalledTimes(1); // Re-initializing replaces the listener.
+      expect(sdk.isChatOpen()).toBe(false);
+
+      act(() => onTap!());
+      expect(sdk.isChatOpen()).toBe(true);
+
+      spy.mockRestore();
+      (console.warn as jest.Mock).mockRestore();
+    });
+  });
+
   describe('onConversationEvent', () => {
     const widgetMock = WebWidgetView as unknown as jest.Mock;
     const send = (event: object) =>

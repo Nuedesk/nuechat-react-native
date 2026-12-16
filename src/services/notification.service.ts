@@ -1,3 +1,4 @@
+import { AppState, NativeEventEmitter } from 'react-native';
 import NativeNotifications from '../NativeNueChatNotifications';
 import { toPlainText } from '../utils/text';
 
@@ -46,6 +47,9 @@ const importanceValues = { none: 0, min: 1, low: 2, default: 3, high: 4 };
 const visibilityValues = { private: 0, public: 1, secret: -1 };
 
 const DENIED: NotificationSettings = { authorizationStatus: 0 };
+
+/** Emitted by the native module when the user taps one of the SDK's notifications. */
+export const NOTIFICATION_OPENED_EVENT = 'NueChatNotificationOpened';
 
 let idCounter = 0;
 const generateId = () => `nuechat-${Date.now()}-${idCounter++}`;
@@ -138,6 +142,44 @@ class NotificationService {
         sound: notification.ios?.sound ?? 'default',
       })
     );
+  }
+
+  /**
+   * Calls `listener` with the data of each SDK notification the user taps,
+   * including the one that brought the app back. Returns an unsubscribe function.
+   */
+  onOpened(listener: (data: Record<string, string>) => void): () => void {
+    const native = NativeNotifications;
+    if (!native) return () => {};
+
+    let active = true;
+    const take = () => {
+      native
+        .takeOpenedNotification()
+        .then((json) => {
+          if (!active || !json) return;
+          let data: Record<string, string> = {};
+          try {
+            data = JSON.parse(json) ?? {};
+          } catch {}
+          listener(data);
+        })
+        .catch(() => undefined);
+    };
+
+    const emitter = new NativeEventEmitter(native as any);
+    const opened = emitter.addListener(NOTIFICATION_OPENED_EVENT, take);
+    // A tap the event missed (before JS was listening, or the app was killed).
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') take();
+    });
+    take();
+
+    return () => {
+      active = false;
+      opened.remove();
+      appState.remove();
+    };
   }
 
   async cancel(notificationId: string): Promise<void> {

@@ -14,6 +14,14 @@ export interface Spec extends TurboModule {
   display(notificationJson: string): Promise<string>;
   /** Removes a shown notification. */
   cancel(notificationId: string): Promise<void>;
+  /**
+   * The data (JSON) of the SDK notification the user last tapped, once; null if
+   * none. Tapping one also emits `NueChatNotificationOpened`.
+   */
+  takeOpenedNotification(): Promise<string | null>;
+  // For NativeEventEmitter.
+  addListener(eventName: string): void;
+  removeListeners(count: number): void;
 }
 
 // `get`, not `getEnforcing`: the module is missing in Expo Go and in tests, and

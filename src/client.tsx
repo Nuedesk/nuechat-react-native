@@ -63,6 +63,7 @@ class NueChatSDK {
   private onConversationEvent?: SDKConfig['onConversationEvent'];
   private onClose?: SDKConfig['onClose'];
   private onLinkPress?: SDKConfig['onLinkPress'];
+  private stopNotificationTaps?: () => void;
   private chatListeners = new Set<() => void>();
   private identityListeners = new Set<() => void>();
   private identity: ChatIdentity = {};
@@ -95,6 +96,11 @@ class NueChatSDK {
     this.isInitialized = true;
     this.updateChatState({ ready: true });
     void notificationService.initialize().catch(() => undefined);
+    // Tapping a chat notification the SDK showed opens the chat (with the Host).
+    this.stopNotificationTaps?.();
+    this.stopNotificationTaps = notificationService.onOpened(() =>
+      this.openChat()
+    );
   };
 
   /**

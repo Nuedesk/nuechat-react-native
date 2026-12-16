@@ -4,6 +4,8 @@
 
 /** Marks notifications posted by the SDK, so other apps' handlers aren't affected. */
 static NSString *const kNueChatMarker = @"__nuechat";
+/** Sent to JS when the user taps one of the SDK's notifications. */
+static NSString *const kOpenedEvent = @"NueChatNotificationOpened";
 
 /**
  * iOS only shows a notification while the app is in the foreground if the
@@ -13,6 +15,10 @@ static NSString *const kNueChatMarker = @"__nuechat";
  */
 @interface NueChatNotificationDelegate : NSObject <UNUserNotificationCenterDelegate>
 @property (nonatomic, strong, nullable) id<UNUserNotificationCenterDelegate> previous;
+/** Data of the SDK notification last tapped, until JS takes it. */
+@property (atomic, copy, nullable) NSDictionary *opened;
+/** Told about taps while JS listens. */
+@property (nonatomic, weak, nullable) RCTEventEmitter *emitter;
 + (instancetype)shared;
 - (void)install;
 @end
@@ -67,8 +73,16 @@ static NSString *const kNueChatMarker = @"__nuechat";
     didReceiveNotificationResponse:(UNNotificationResponse *)response
              withCompletionHandler:(void (^)(void))completionHandler
 {
-  // Tapping one of ours just opens the app, which iOS already does.
-  if (![self isOurs:response.notification] && [self.previous respondsToSelector:_cmd]) {
+  if ([self isOurs:response.notification]) {
+    // iOS opens the app; JS opens the chat.
+    NSMutableDictionary *data = [response.notification.request.content.userInfo mutableCopy];
+    [data removeObjectForKey:kNueChatMarker];
+    self.opened = data;
+    [self.emitter sendEventWithName:kOpenedEvent body:nil];
+    completionHandler();
+    return;
+  }
+  if ([self.previous respondsToSelector:_cmd]) {
     [self.previous userNotificationCenter:center
            didReceiveNotificationResponse:response
                     withCompletionHandler:completionHandler];
@@ -102,8 +116,45 @@ RCT_EXPORT_MODULE(NueChatNotifications)
   return std::make_shared<facebook::react::NativeNueChatNotificationsSpecJSI>(params);
 }
 
+- (NSArray<NSString *> *)supportedEvents
+{
+  return @[ kOpenedEvent ];
+}
+
+- (void)startObserving
+{
+  [NueChatNotificationDelegate shared].emitter = self;
+}
+
+- (void)stopObserving
+{
+  if ([NueChatNotificationDelegate shared].emitter == self) {
+    [NueChatNotificationDelegate shared].emitter = nil;
+  }
+}
+
+- (void)takeOpenedNotification:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  NueChatNotificationDelegate *delegate = [NueChatNotificationDelegate shared];
+  NSDictionary *opened = delegate.opened;
+  delegate.opened = nil;
+  if (!opened) {
+    resolve([NSNull null]);
+    return;
+  }
+  NSData *json = [NSJSONSerialization isValidJSONObject:opened]
+      ? [NSJSONSerialization dataWithJSONObject:opened options:0 error:nil]
+      : nil;
+  resolve(json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : @"{}");
+}
+
 - (void)requestPermission:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
 {
+  // Handle taps from now on, before the first notification is shown.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [[NueChatNotificationDelegate shared] install];
+  });
+
   UNAuthorizationOptions options =
       UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge;
   [[UNUserNotificationCenter currentNotificationCenter]

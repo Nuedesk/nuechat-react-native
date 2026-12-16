@@ -16,15 +16,25 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import android.app.Activity
+import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.modules.core.PermissionAwareActivity
 import com.facebook.react.modules.core.PermissionListener
 import org.json.JSONObject
 
-/** Local notifications for chat messages: permission, channel, show and cancel. */
+/** Local notifications for chat messages: permission, channel, show, cancel and taps. */
 class NueChatNotificationsModule(reactContext: ReactApplicationContext) :
-  NativeNueChatNotificationsSpec(reactContext) {
+  NativeNueChatNotificationsSpec(reactContext), ActivityEventListener {
+
+  /** Data of the SDK notification last tapped, until JS takes it. */
+  private var openedNotification: String? = null
+
+  init {
+    reactContext.addActivityEventListener(this)
+  }
 
   override fun getName(): String = NAME
 
@@ -147,6 +157,44 @@ class NueChatNotificationsModule(reactContext: ReactApplicationContext) :
     }
   }
 
+  override fun takeOpenedNotification(promise: Promise) {
+    // The tap that started the app arrives as the activity's launch intent.
+    reactApplicationContext.currentActivity?.intent?.let { consumeOpened(it) }
+    promise.resolve(openedNotification)
+    openedNotification = null
+  }
+
+  // NativeEventEmitter calls these; events are sent whether or not JS listens.
+  override fun addListener(eventName: String) {}
+
+  override fun removeListeners(count: Double) {}
+
+  /** A tap on one of our notifications while the app was running. */
+  override fun onNewIntent(intent: Intent) {
+    if (consumeOpened(intent)) {
+      runCatching {
+        reactApplicationContext
+          .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+          .emit(OPENED_EVENT, null)
+      }
+    }
+  }
+
+  override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {}
+
+  /** Keeps the tapped notification's data for JS, once. True if the intent was one of ours. */
+  private fun consumeOpened(intent: Intent): Boolean {
+    val data = intent.getStringExtra(EXTRA_OPENED) ?: return false
+    intent.removeExtra(EXTRA_OPENED)
+    openedNotification = data
+    return true
+  }
+
+  override fun invalidate() {
+    reactApplicationContext.removeActivityEventListener(this)
+    super.invalidate()
+  }
+
   override fun cancel(notificationId: String, promise: Promise) {
     NotificationManagerCompat.from(reactApplicationContext).cancel(notificationId, NOTIFICATION_ID)
     promise.resolve(null)
@@ -188,6 +236,8 @@ class NueChatNotificationsModule(reactContext: ReactApplicationContext) :
     val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
     intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
     data?.keys()?.forEach { key -> intent.putExtra(key, data.optString(key)) }
+    // Marks the tap as ours, with the data for takeOpenedNotification().
+    intent.putExtra(EXTRA_OPENED, (data ?: JSONObject()).toString())
     return intent
   }
 
@@ -196,5 +246,7 @@ class NueChatNotificationsModule(reactContext: ReactApplicationContext) :
     private const val DEFAULT_CHANNEL = "nuechat-messages"
     private const val NOTIFICATION_ID = 7310
     private const val PERMISSION_REQUEST_CODE = 7311
+    private const val EXTRA_OPENED = "nuechat_notification_opened"
+    private const val OPENED_EVENT = "NueChatNotificationOpened"
   }
 }

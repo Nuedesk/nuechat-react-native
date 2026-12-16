@@ -289,7 +289,7 @@ It resolves with `{ id, ticketNumber }`. Your team sees the ticket in the dashbo
 
 ### Notifications
 
-While your app is open, the SDK shows a device notification when support replies, even with the chat closed (with `NueChatSDK.Host` mounted). It asks for notification permission when `initialize()` runs. Nothing else is needed to get the defaults. For the background and when the app is closed, see [Push notifications](#push-notifications).
+While your app is open, the SDK shows a device notification when support replies, even with the chat closed (with `NueChatSDK.Host` mounted). It asks for notification permission when `initialize()` runs. Tapping one of these notifications opens the chat. Nothing else is needed to get the defaults. For the background and when the app is closed, see [Push notifications](#push-notifications).
 
 To change how notifications look and sound, call `NueChatNotificationService.initialize()` yourself, after `NueChatSDK.initialize()`:
 

@@ -221,7 +221,9 @@ When the user signs out, call `logout()`:
 NueChatSDK.logout();
 ```
 
-The next person on the device then starts a new chat: they don't see the previous user's conversations or get notified about their replies. Conversations started while signed out stay with the user when they sign in.
+It closes the chat, forgets the user and the chat stored on the device, and starts a new chat session. The next person on the device doesn't see the previous user's conversations or get notified about their replies. Registering a different user without calling `logout()` does the same. Conversations started while signed out stay with the user when they sign in.
+
+The push token moves to the new session, so replies to chats started after sign-out still reach the device. To turn push off on the device as well, also call `NueChatSDK.setPushToken(null)`. With `<NueChatSDK.Host />` mounted, notifications move right away. With only `NueChatSDK.Page`, they move the next time the chat is shown.
 
 #### Verify the user
 

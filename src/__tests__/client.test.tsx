@@ -269,6 +269,50 @@ describe('NueChatSDK (React Native)', () => {
 
       expect(lastProps().sessionReset).toBeUndefined();
     });
+
+    it('warns when no Host can move the push token right away', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      sdk.initialize(defaultConfig);
+      sdk.setPushToken('device-token');
+
+      sdk.logout();
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('<NueChatSDK.Host /> mounted')
+      );
+      warn.mockRestore();
+    });
+  });
+
+  describe('onConversationEvent', () => {
+    const widgetMock = WebWidgetView as unknown as jest.Mock;
+    const send = (event: object) =>
+      act(() => widgetMock.mock.calls.at(-1)[0].onMessageReceived(event));
+
+    it("passes on the open conversation's events from the chat", () => {
+      const onConversationEvent = jest.fn();
+      sdk.initialize({ ...defaultConfig, onConversationEvent });
+      render(sdk.Page());
+
+      const message = { message: { id: 1, conversation_id: 7 } };
+      send({
+        type: 'CONVERSATION_EVENT',
+        event: 'message.sent',
+        data: message,
+      });
+      send({
+        type: 'CONVERSATION_EVENT',
+        event: 'conversation.updated',
+        data: { conversation: { id: 7 } },
+      });
+      send({ type: 'CONVERSATION_EVENT', event: 'something.else', data: {} });
+      send({ type: 'ACTIVE_CONVERSATION_CHANGED', conversationId: 7 });
+
+      expect(onConversationEvent.mock.calls).toEqual([
+        [{ type: 'message.sent', data: message }],
+        [{ type: 'conversation.updated', data: { conversation: { id: 7 } } }],
+      ]);
+    });
   });
 
   describe('Page()', () => {
@@ -680,6 +724,21 @@ describe('NueChatSDK (React Native)', () => {
           sdk.createTicket({ subject: ' ', message: 'b' })
         ).rejects.toThrow('needs a subject and a message');
       });
+    });
+
+    it('loads the chat after a logout with preload={false}, to move the push token', () => {
+      sdk.initialize(defaultConfig);
+      sdk.setPushToken('device-token');
+      render(<sdk.Host preload={false} />);
+      expect(mounts).toBe(0);
+
+      act(() => sdk.logout());
+
+      expect(mounts).toBe(1);
+      expect(lastWidgetProps().push).toEqual(
+        expect.objectContaining({ token: 'device-token' })
+      );
+      expect(lastWidgetProps().user).toBeUndefined();
     });
 
     it('throws if the SDK is not initialized', () => {

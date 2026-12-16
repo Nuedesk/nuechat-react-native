@@ -11,6 +11,12 @@ export interface SDKConfig {
     android?: string;
   };
   user?: UserData;
+  /**
+   * Called with the events of the conversation open in the chat: new messages
+   * (`message.sent`) and changes such as its status (`conversation.updated`).
+   * They come from the loaded chat, so with `NueChatSDK.Page` only while it's
+   * on screen.
+   */
   onConversationEvent?: (event: {
     type: 'message.sent' | 'conversation.updated';
     data: any;

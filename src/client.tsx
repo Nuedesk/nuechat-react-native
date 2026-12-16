@@ -7,7 +7,6 @@ import {
   type ChatHostState,
 } from './components/ChatHost';
 import notificationService from './services/notification.service';
-import conversationSocketService from './services/conversation.socket.service';
 import type {
   ChatIdentity,
   CreatedTicket,
@@ -61,11 +60,9 @@ class NueChatSDK {
   private appKey?: string;
 
   private url: string = 'https://chat-widget.nuedesk.com';
-  private socketUrl: string = 'https://api.nuedesk.com';
   private onConversationEvent?: SDKConfig['onConversationEvent'];
   private onClose?: SDKConfig['onClose'];
   private onLinkPress?: SDKConfig['onLinkPress'];
-  private activeConversationId?: string;
   private chatListeners = new Set<() => void>();
   private identityListeners = new Set<() => void>();
   private identity: ChatIdentity = {};
@@ -162,10 +159,16 @@ class NueChatSDK {
    * Call when the user signs out of your app. Forgets the registered user and
    * starts a new chat session, so the next person on this device doesn't see
    * their conversations or get notified about their replies. The push token
-   * stays registered, for the new session.
+   * moves to the new session, so this device still gets replies to chats
+   * started after sign-out; call `setPushToken(null)` as well to stop them.
    */
   logout = (): void => {
     if (this.chatState.open) this.updateChatState({ open: false });
+    if (this.chatListeners.size === 0 && this.identity.push?.token) {
+      console.warn(
+        "[NueChatSDK] logout(): without <NueChatSDK.Host /> mounted, the previous user's notifications stop once the chat is next shown."
+      );
+    }
     // Not for the next user: they'd be filed as the signed-out one.
     [...this.pendingTickets.keys()].forEach((id) =>
       this.settleTicket(
@@ -436,37 +439,13 @@ class NueChatSDK {
       return;
     }
 
-    if (event?.type === 'ACTIVE_CONVERSATION_CHANGED') {
-      const nextConversationId = event.conversationId
-        ? String(event.conversationId)
-        : undefined;
-
-      // Keep the latest conversation locally and avoid reconnecting when the
-      // WebView sends the same conversation ID more than once.
-      if (nextConversationId === this.activeConversationId) {
-        return;
-      }
-      this.activeConversationId = nextConversationId;
-
-      if (this.socketUrl && nextConversationId) {
-        conversationSocketService.connect(this.socketUrl, nextConversationId, {
-          onMessageSent: (data) => {
-            this.onConversationEvent?.({ type: 'message.sent', data });
-          },
-          onConversationUpdated: (data) =>
-            this.onConversationEvent?.({
-              type: 'conversation.updated',
-              data,
-            }),
-        });
-      } else if (!nextConversationId) {
-        conversationSocketService.disconnect();
-      }
-      return;
-    }
-
-    if (event?.type !== 'SUPPORT_MESSAGE_RECEIVED' || !event.message) {
-      return;
+    // The open conversation's events, passed on by the chat page (which may
+    // follow the conversation). They stop with the page, e.g. on logout().
+    if (
+      event?.type === 'CONVERSATION_EVENT' &&
+      (event.event === 'message.sent' || event.event === 'conversation.updated')
+    ) {
+      this.onConversationEvent?.({ type: event.event, data: event.data });
     }
   };
 

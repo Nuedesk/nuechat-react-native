@@ -133,8 +133,11 @@ export const ChatHost = ({
     }).start();
   }, [open, animationType, progress]);
 
-  // A ticket is filed by the chat page, so it's loaded for one even when closed.
-  const mounted = ready && (preload || hasOpened || open || ticketsPending);
+  // Loaded even when closed for work only the chat page can do: filing a ticket,
+  // and after a logout or user change, moving the push token to the new session
+  // so the previous user's replies stop reaching this device.
+  const mounted =
+    ready && (preload || hasOpened || open || ticketsPending || !!sessionReset);
 
   // Rebuild the chat in the background only. If it falls due while the chat is
   // open, it's rebuilt shortly after the chat closes instead.
